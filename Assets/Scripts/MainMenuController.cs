@@ -84,7 +84,7 @@ public class MainMenuController : MonoBehaviour
     [Tooltip("Optional background photo (e.g. MainMenuMineBackground). If empty, the script reuses a sprite named *Background* found in the scene.")]
     public Texture2D backgroundTexture;
     [Tooltip("Opacity of the obsidian gradient drawn over the background photo (only used when a photo is present).")]
-    [Range(0f, 0.95f)] public float backgroundShade = 0.74f;
+    [Range(0f, 0.95f)] public float backgroundShade = 0.56f;
     [Tooltip("Strength of the frosted-glass grain on cards and dialogs (formerly the brushed-metal grain).")]
     [Range(0f, 0.35f)] public float metalStrength = 0.15f;
     [Tooltip("Slow-drifting radar contour lines behind the cards (formerly the blueprint grid).")]
@@ -492,7 +492,7 @@ public class MainMenuController : MonoBehaviour
         Fixed(cyan.rectTransform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-40f, 420f), new Vector2(1400f, 1400f));
 
         if (showBlueprintGrid && contourTex != null)
-            contourLayer = Layer("RadarContours", back, contourTex, new Color(0.22f, 0.74f, 0.97f, 0.075f));
+            contourLayer = Layer("RadarContours", back, contourTex, new Color(0.22f, 0.74f, 0.97f, backgroundTexture != null ? 0.028f : 0.075f));
         dustFar = Layer("DustFar", back, dustTex, new Color(0.85f, 0.90f, 1f, 0.22f));
         dustNear = Layer("DustNear", back, dustTex, new Color(1f, 0.93f, 0.80f, 0.30f));
 
