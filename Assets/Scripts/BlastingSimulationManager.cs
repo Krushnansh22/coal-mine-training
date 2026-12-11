@@ -487,6 +487,8 @@ public class BlastingSimulationManager : MonoBehaviour
         };
         CmvrCaveKit.Spawn("GalleryShell", statics, gallery.Build(runtimeAssets, "BlastingGalleryShell"), lib.Shell(), Vector3.zero, Quaternion.identity, Vector3.one);
 
+        DressGalleryGeology(statics);
+
         // Rough-hewn timber sets with weld-mesh lagging over the caps, rock bolts in each bay.
         Mesh lagging = CmvrCaveKit.MeshLagging(runtimeAssets, 2.2f, 2.94f, 0.22f, 0f, 1.9f, 4f);
         int setIdx = 0;
@@ -535,7 +537,7 @@ public class BlastingSimulationManager : MonoBehaviour
             Light l = lg.AddComponent<Light>();
             l.type = LightType.Point; l.range = 12f; l.intensity = 3f; l.color = TungstenWarm; l.shadows = LightShadows.None;
             lamps.Add(l);
-            dresser.Lamp(r, new Vector3(x, 2.6f, lz[i]), 2.98f, mLamp, l, TungstenWarm, glows, 0.07f, 0.45f);
+            dresser.Lamp(r, new Vector3(x, 2.6f, lz[i]), 2.98f, mLamp, l, TungstenWarm, glows, 0.028f, 0.38f);
         }
 
         BuildFace(r);
@@ -572,6 +574,35 @@ public class BlastingSimulationManager : MonoBehaviour
 
         // Floating coal-dust motes in the cap-lamp beam.
         dustMotes = CmvrCaveKit.DustMotes(cam.transform, CmvrCaveKit.Additive(runtimeAssets, "CoalDustMote", lib.soft, new Color(1f, 0.9f, 0.74f, 0.5f)), 120);
+    }
+
+    void DressGalleryGeology(Transform statics)
+    {
+        var rockBed = Resources.Load<GameObject>("Geology/FracturedCoalRib");
+        Mesh seam = rockBed.GetComponentInChildren<MeshFilter>().sharedMesh;
+        Mesh chip = CmvrCaveKit.Rock(runtimeAssets, 803, 3);
+        for (int bay = 0; bay < 6; bay++)
+        {
+            float z = -10f + bay * 4f;
+            int side = bay % 3 == 0 ? -1 : 1;
+            float along = z - gallery.origin.z;
+            Vector3 anchor = gallery.RibPoint(along, side, 1.1f);
+            // Raise the beds on the service side above the air line.
+            anchor.y = side < 0 ? 0.77f : 0.04f;
+            CmvrCaveKit.Spawn("ExposedCoalBed", statics, seam, new[] { lib.coalM }, anchor,
+                Quaternion.Euler(0f, side < 0 ? 0f : 180f, side * (bay - 2)),
+                new Vector3(0.85f, 0.62f + 0.13f * (bay % 4), 0.76f + 0.08f * (bay % 3)));
+
+            for (int j = 0; j < 5; j++)
+            {
+                float offset = (j - 2) * 0.31f;
+                float width = 0.17f + 0.05f * ((bay + j) % 4);
+                Vector3 toe = new Vector3(side * (1.69f + 0.11f * ((j + bay) % 3)), 0.09f, z + offset);
+                CmvrCaveKit.Spawn("SpalledRibStone", statics, chip,
+                    new[] { j % 3 == 0 ? lib.rockM : lib.coalM }, toe,
+                    Quaternion.Euler(j * 7f, bay * 47f + j * 71f, j * 4f), new Vector3(width, width * 0.46f, width * 1.35f));
+            }
+        }
     }
 
     void BuildFace(Transform r)

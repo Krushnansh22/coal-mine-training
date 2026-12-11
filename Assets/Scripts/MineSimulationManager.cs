@@ -1964,7 +1964,7 @@ public class MineSimulationManager : MonoBehaviour
         lampLensMats.Add(lens);
         Light l = PointLight("RoofLight", envRoot, pos + Vector3.down * 0.2f, TungstenWarm, 9.5f, 1.8f);
         roofLights.Add(l);
-        dresser.Lamp(envRoot, pos, 3.26f, lens, l, TungstenWarm, glows, 0.085f, 0.5f);
+        dresser.Lamp(envRoot, pos, 3.26f, lens, l, TungstenWarm, glows, 0.028f, 0.38f);
     }
 
     // T-junction cross-cut: displaced shell along +X (coal face at the left end, open to the
@@ -2155,8 +2155,12 @@ public class MineSimulationManager : MonoBehaviour
         Box("PaintW", strataSlab, sp + slabRot * new Vector3(-0.8f, -0.09f, 0f), new Vector3(0.04f, 0.005f, 1.24f), paint, slabRot);
 
         // Unstable leaning timber prop with split cap board.
-        Prim(PrimitiveType.Cylinder, "LeaningProp", root, new Vector3(1.35f, 1.62f, SlabZ + 0.7f), new Vector3(0.2f, 1.62f, 0.2f), mTimber, Quaternion.Euler(4f, 0f, 9f));
-        Box("PropCap", root, new Vector3(1.48f, RoofHeight - 0.1f, SlabZ + 0.72f), new Vector3(0.5f, 0.08f, 0.22f), mTimber, Quaternion.Euler(0f, 0f, 6f));
+        Vector3 propFoot = new Vector3(1.16f, 0.02f, SlabZ + 0.65f);
+        Vector3 propHead = new Vector3(1.48f, RoofHeight - 0.14f, SlabZ + 0.72f);
+        Vector3 propAxis = propHead - propFoot;
+        CmvrCaveKit.Spawn("LeaningProp", root, dresser.PostMesh(1), new[] { mTimber }, propFoot,
+            Quaternion.FromToRotation(Vector3.up, propAxis), new Vector3(1f, propAxis.magnitude / 2.96f, 1f));
+        Box("PropCap", root, propHead, new Vector3(0.5f, 0.08f, 0.22f), mTimber, Quaternion.Euler(0f, 0f, 6f));
         Box("PropSplit", root, new Vector3(1.3f, 1.2f, SlabZ + 0.61f), new Vector3(0.015f, 0.7f, 0.03f), crack, Quaternion.Euler(0f, 0f, 9f));
 
         slabDust = Particles("SlabDust", root, new Vector3(0.25f, RoofHeight - 0.3f, SlabZ), new Color(0.45f, 0.42f, 0.38f, 0.5f),
@@ -2194,8 +2198,8 @@ public class MineSimulationManager : MonoBehaviour
         for (int k = 0; k < 4; k++, idx++)
         {
             Vector3 target = new Vector3(-1.6f + k * 1.05f, RoofHeight - 0.45f, CollapseZ + (Hash(k, 5, 901) - 0.5f) * 0.8f);
-            GameObject slab = Box("FallenSlab_" + k, root, new Vector3(target.x, RoofHeight - 0.1f, target.z), new Vector3(1.2f, 0.45f, 1.6f), mRoof,
-                                  Quaternion.Euler(Hash(k, 6, 901) * 20f - 10f, Hash(k, 7, 901) * 40f, Hash(k, 8, 901) * 20f - 10f));
+            GameObject slab = RockObj("FallenSlab_" + k, root, new Vector3(target.x, RoofHeight - 0.1f, target.z), new Vector3(1.2f, 0.45f, 1.6f), mRoof,
+                                  Quaternion.Euler(Hash(k, 6, 901) * 20f - 10f, Hash(k, 7, 901) * 40f, Hash(k, 8, 901) * 20f - 10f), k);
             slab.SetActive(false);
             rubble.Add(slab.transform);
             rubbleTargets.Add(target);
@@ -2226,6 +2230,13 @@ public class MineSimulationManager : MonoBehaviour
     }
 
     // ---------------------------------------------------------------- Phase 3 props
+    GameObject Hardware(string model, Transform parent, Vector3 position, Material material)
+    {
+        var asset = Resources.Load<GameObject>("MineHardware/" + model);
+        Mesh mesh = asset.GetComponentInChildren<MeshFilter>().sharedMesh;
+        return CmvrCaveKit.Spawn(model, parent, mesh, material, position, Quaternion.identity);
+    }
+
     void BuildGasZone()
     {
         Transform root = new GameObject("GasZone").transform;
@@ -2235,9 +2246,9 @@ public class MineSimulationManager : MonoBehaviour
         Box("BratticeFrameTop", staticRoot, new Vector3(-1.95f, 2.95f, 19.5f), new Vector3(0.1f, 0.1f, 2.2f), mTimber);
         Box("BratticeFrameL", staticRoot, new Vector3(-1.95f, 1.5f, 18.4f), new Vector3(0.1f, 3f, 0.1f), mTimber);
         Box("BratticeFrameR", staticRoot, new Vector3(-1.95f, 1.5f, 20.6f), new Vector3(0.1f, 3f, 0.1f), mTimber);
-        brattice = Box("BratticeCloth", root, new Vector3(-1.93f, 1.6f, 19.5f), new Vector3(0.02f, 2.6f, 2.1f),
-                       Lit(new Color(0.62f, 0.52f, 0.3f), texWood, 3f, 0.02f)).transform;
-        Sign("BratticeTag", staticRoot, new Vector3(-1.9f, 2.4f, 19.5f), Quaternion.Euler(0f, -90f, 0f), new Vector2(0.8f, 0.3f),
+        brattice = Hardware("Brattice", root, new Vector3(-1.93f, 1.6f, 19.5f),
+            Lit(new Color(0.55f, 0.46f, 0.31f), null, 1f, 0.03f)).transform;
+        Sign("BratticeTag", staticRoot, new Vector3(-1.83f, 2.4f, 19.5f), Quaternion.Euler(0f, -90f, 0f), new Vector2(0.8f, 0.3f),
              new Color(0.95f, 0.85f, 0.1f), Color.black, "VENTILATION BRATTICE\nDO NOT DAMAGE", 0.9f);
 
         // Gas haze filling the drift once the pocket ruptures.
@@ -2284,12 +2295,23 @@ public class MineSimulationManager : MonoBehaviour
 
         Material body = Lit(new Color(0.06f, 0.42f, 0.2f), null, 1f, 0.45f, 0.2f);
         GameObject cabinet = Box("SCSRCabinet", root, p, new Vector3(0.4f, 1.1f, 0.9f), body, null, true);
-        Box("CabinetDoorGlass", root, p + new Vector3(-0.205f, 0.05f, 0f), new Vector3(0.01f, 0.85f, 0.75f),
-            Glow(new Color(0.55f, 0.72f, 0.62f)));
-        Material canisterMat = Lit(new Color(0.95f, 0.75f, 0.1f), null, 1f, 0.5f, 0.3f);
-        for (int i = 0; i < 3; i++)
-            Prim(PrimitiveType.Cylinder, "Canister", root, p + new Vector3(-0.1f, 0.05f, -0.24f + i * 0.24f), new Vector3(0.17f, 0.2f, 0.17f), canisterMat);
-        Box("CabinetHandle", root, p + new Vector3(-0.22f, 0.05f, 0.33f), new Vector3(0.03f, 0.22f, 0.04f), mDarkMetal);
+        // Recess the backing and retain the original interaction volume across the open rack.
+        cabinet.GetComponent<MeshRenderer>().enabled = false;
+        Box("CacheBack", staticRoot, p + Vector3.right * 0.17f, new Vector3(0.06f, 1.1f, 0.9f), body);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Box("CacheSide", staticRoot, p + Vector3.forward * side * 0.43f, new Vector3(0.4f, 1.1f, 0.04f), body);
+            Box("CacheShelf", staticRoot, p + Vector3.up * side * 0.52f, new Vector3(0.4f, 0.06f, 0.9f), body);
+        }
+        Material canisterMat = Lit(new Color(0.86f, 0.61f, 0.09f), null, 1f, 0.38f, 0.3f);
+        for (int i = -1; i <= 1; i++)
+        {
+            Vector3 basePos = p + new Vector3(-0.045f, -0.49f, i * 0.255f);
+            Rod("RescuerCanister", staticRoot, basePos, basePos + Vector3.up * 0.54f, 0.20f, canisterMat);
+            Rod("CanisterClosure", staticRoot, basePos + Vector3.up * 0.49f, basePos + Vector3.up * 0.55f, 0.214f, mSteel);
+            Box("BeltClip", staticRoot, basePos + new Vector3(-0.102f, 0.29f, 0f), new Vector3(0.018f, 0.18f, 0.055f), mDarkMetal);
+        }
+        Box("CabinetHandle", root, p + new Vector3(-0.21f, 0.05f, 0.43f), new Vector3(0.03f, 0.22f, 0.04f), mDarkMetal);
 
         // Pulsing green LED strip (interaction glow) and battery-backed station lamp.
         Material led = Glow(UIGreen);
@@ -2320,6 +2342,13 @@ public class MineSimulationManager : MonoBehaviour
         Box("BarricadeX1", staticRoot, new Vector3(bx, 1.3f, XcutZ), new Vector3(0.1f, 0.18f, 5.6f), mTimber, Quaternion.Euler(28f, 0f, 0f));
         Box("BarricadePost1", staticRoot, new Vector3(bx, 1.5f, XcutZ - 2.2f), new Vector3(0.18f, 3f, 0.18f), mTimber);
         Box("BarricadePost2", staticRoot, new Vector3(bx, 1.5f, XcutZ + 2.2f), new Vector3(0.18f, 3f, 0.18f), mTimber);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Vector3 joint = new Vector3(bx, 1.3f - side * 1.17f, XcutZ + side * 2.2f);
+            Box("JointStrap", staticRoot, joint + Vector3.right * 0.10f, new Vector3(0.025f, 0.30f, 0.16f), mSteel);
+            foreach (float offset in new[] { -0.09f, 0.09f })
+                dresser.Rod("CoachBolt", joint + new Vector3(0.11f, offset, 0f), joint + new Vector3(0.14f, offset, 0f), 0.025f, lib.boltM);
+        }
         Box("BarricadeFallen", staticRoot, new Vector3(bx + 0.6f, 0.12f, XcutZ + 0.4f), new Vector3(0.1f, 0.18f, 4f), mTimber, Quaternion.Euler(0f, 18f, 0f));
         Sign("DangerBoard1", staticRoot, new Vector3(bx + 0.1f, 2.35f, XcutZ - 1.1f), Quaternion.Euler(0f, -90f, 0f), new Vector2(1.6f, 0.75f),
              new Color(0.95f, 0.92f, 0.88f), new Color(0.75f, 0.05f, 0.05f), "DANGER\nABANDONED WORKINGS\nNO ENTRY", 1.25f, false, new Color(0.75f, 0.05f, 0.05f));
@@ -2401,6 +2430,10 @@ public class MineSimulationManager : MonoBehaviour
         const float hx = 1.15f, hz = 1.35f, h = 2.6f;
 
         Box("CageDeck", cage, c + new Vector3(0f, 0.06f, 0f), new Vector3(hx * 2f, 0.12f, hz * 2f), cageDeck);
+        Hardware("DeckTreads", cage, Vector3.up * 0.121f, mSteel);
+        foreach (float side in new[] { -1f, 1f })
+            Rod("SideBrace", cage, c + new Vector3(-hx, 0.19f, side * hz),
+                c + new Vector3(hx, h - 0.1f, side * hz), 0.055f, cageMat);
         Box("CageRoof", cage, c + new Vector3(0f, h, 0f), new Vector3(hx * 2f, 0.08f, hz * 2f), cageDeck);
         Box("CageCrosshead", cage, c + new Vector3(0f, h + 0.3f, 0f), new Vector3(0.3f, 0.5f, hz * 2f), cageMat);
         foreach (float sx in new[] { -1f, 1f })
@@ -6512,6 +6545,13 @@ internal static class CmvrCaveKit
         public GlowSet.Glow Lamp(Transform dynParent, Vector3 lens, float mountY, Material lensMat, Light light, Color warm, GlowSet glows, float coneAlpha, float haloAlpha)
         {
             Box("LampHousing", lens + Vector3.up * 0.065f, Quaternion.identity, new Vector3(0.24f, 0.1f, 0.5f), L.darkM);
+            foreach (float end in new[] { -1f, 1f })
+            {
+                Vector3 gland = lens + new Vector3(0f, 0.065f, end * 0.25f);
+                Rod("LampCableGland", gland, gland + Vector3.forward * end * 0.05f, 0.034f, L.brassM);
+                Box("GuardEndPlate", lens + new Vector3(0f, 0.005f, end * 0.22f),
+                    Quaternion.identity, new Vector3(0.22f, 0.055f, 0.024f), L.steelM);
+            }
             Spawn("LampLens", dynParent, cube, new[] { lensMat }, lens, Quaternion.identity, new Vector3(0.18f, 0.025f, 0.42f));
             for (int i = -1; i <= 1; i++)
                 Box("LampGuard", lens + new Vector3(0f, -0.02f, i * 0.14f), Quaternion.identity, new Vector3(0.21f, 0.012f, 0.012f), L.darkM);
