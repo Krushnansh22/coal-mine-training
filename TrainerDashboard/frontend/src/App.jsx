@@ -197,9 +197,10 @@ export default function App() {
         setSessions(rows);
         setIsUsingDemo(false);
       } else {
-        // If database is currently empty, load demo records so UI isn't blank
-        setSessions(DEMO_SESSIONS);
-        setIsUsingDemo(true);
+        // The API answered but the database has no sessions. Never invent rows
+        // here: the trainer must be able to trust that every row is a real record.
+        setSessions([]);
+        setIsUsingDemo(false);
       }
       setBackendConnected(true);
       setError(null);
@@ -934,9 +935,15 @@ export default function App() {
                     <td colSpan={9} className="py-12 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center space-y-2">
                         <AlertTriangle className="w-8 h-8 text-[#FFD966]" />
-                        <p className="text-sm font-semibold text-slate-200">No training sessions matched filters</p>
+                        <p className="text-sm font-semibold text-slate-200">
+                          {sessions.length === 0
+                            ? 'No training sessions recorded yet'
+                            : 'No training sessions matched filters'}
+                        </p>
                         <p className="text-xs text-slate-500">
-                          Try adjusting the search query or reset the mode/scenario/status filters.
+                          {sessions.length === 0
+                            ? 'Sessions appear here as soon as a trainee completes a drill in the VR/AR app.'
+                            : 'Try adjusting the search query or reset the mode/scenario/status filters.'}
                         </p>
                       </div>
                     </td>
