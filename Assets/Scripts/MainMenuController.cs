@@ -1,7 +1,7 @@
 // =====================================================================
 //  MainMenuController.cs  -  CoalMineVR home screen (v6)
 //  "Obsidian Glass & Precision Telemetry"
-//  VIT Pune | CSE (AI & ML) | Guide: Prof. Kalyani Ghuge
+//  CoalMineVR industrial safety training platform
 //
 //  Engine : Unity 6 (6000.5.x) + URP 17.5 | Android 10+ (API 29+), IL2CPP, ARM64
 //
@@ -69,7 +69,7 @@ public class MainMenuController : MonoBehaviour
     [Tooltip("Display title. Scenes that still carry the old default \"MINE DISPATCH CONSOLE\" show the new title.")]
     public string consoleTitle = "COALMINE VR";
     public string consoleSubtitle = "UNDERGROUND SAFETY & EMERGENCY SIMULATOR";
-    public string institution = "VIT PUNE  -  CSE AI&ML";
+    public string institution = "UNDERGROUND SAFETY TRAINING";
     [Tooltip("Default Trainee / Operator ID. The live value is edited in the Trainee ID pill and stored in PlayerPrefs CMVR_TraineeId.")]
     public string operatorId = "EMP-1042";
     [Tooltip("Status word in the telemetry pill, shown as '<status> - ATLAS SYNC' while the device has a network.")]
@@ -148,7 +148,6 @@ public class MainMenuController : MonoBehaviour
     // Old serialized defaults (scenes saved with v4/v5 still carry them).
     const string LegacyTitle       = "MINE DISPATCH CONSOLE";
     const string LegacySubtitle    = "AR / VR SAFETY TRAINING & ASSESSMENT";
-    const string LegacyInstitution = "VIT PUNE  |  CSE (AI & ML)";
 
     // ---------- modal state: one coroutine handle + state per dialog ----------
     class ModalState
@@ -280,7 +279,6 @@ public class MainMenuController : MonoBehaviour
 
         consoleTitle    = Modernize(consoleTitle, LegacyTitle, "COALMINE VR");
         consoleSubtitle = Modernize(consoleSubtitle, LegacySubtitle, "UNDERGROUND SAFETY & EMERGENCY SIMULATOR");
-        institution     = Modernize(institution, LegacyInstitution, "VIT PUNE  -  CSE AI&ML");
 
         string fallbackId = string.IsNullOrEmpty(operatorId) ? DefaultTraineeId : operatorId;
         activeTraineeId = SanitizeId(PlayerPrefs.GetString(TraineeIdPrefKey, fallbackId));

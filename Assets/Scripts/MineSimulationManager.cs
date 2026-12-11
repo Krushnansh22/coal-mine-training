@@ -1,7 +1,7 @@
 // =====================================================================================
 //  MineSimulationManager.cs
 //  CoalMineVR - Industrial VR Disaster & Evacuation Simulation Engine
-//  VIT Pune | CSE (AI & ML) | Guide: Prof. Kalyani Ghuge
+//  CoalMineVR industrial safety training platform
 //
 //  Engine  : Unity 6 (6000.x) + URP 17.x | Android 10+ (API 29+), IL2CPP, ARM64
 //  Input   : New Input System only (Touchscreen / Pointer / Keyboard / Gyroscope)

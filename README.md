@@ -1,172 +1,303 @@
-# Coal Mine AR/VR Training App
+# CoalMineVR — AR/VR Safety Training & Assessment Platform
 
-VR/AR-Based Safety Training and Skill Assessment System for High-Risk Coal Mining Operations.
+CoalMineVR is an immersive training system for high-risk underground coal-mining operations. It
+combines a mobile AR/VR application with a trainer dashboard that records every drill, scores the
+trainee against DGMS-aligned competencies, and produces a downloadable PDF report.
 
-A single Android application containing two modes:
-- **AR Mode** — recognizes real-world mining safety equipment and warning signs (via a printed/photographed reference image), shows information about each item, then asks a short question to test the trainee's understanding and tracks a live score.
-- **VR Mode** — a phone-based VR walkthrough of a simulated mine environment where trainees practice responding to high-risk hazard scenarios (e.g. gas leaks, fire, equipment failure). Shown on the main menu as "Coming Soon."
+The Android application contains three training modules and a shared dispatch console:
+
+- **AR Equipment Inspection** — recognises printed PPE and hazard-sign images, overlays safety
+  information and 3D holograms, and runs a short quiz.
+- **Scenario 01 — Roof Fall, Toxic Gas & Smoke Maze** — a first-person emergency evacuation drill
+  covering strata sounding, cave-in response, self-rescuer deployment, and zero-visibility
+  wayfinding.
+- **Scenario 02 — Controlled Blasting & Misfire Protocol** — a five-phase shotfiring drill
+  covering circuit testing, sentry clearance, detonation, and misfire lockdown.
+
+Each drill creates a unique `CMVR-...` session ID and streams telemetry to a Node.js/Express +
+MongoDB backend. A React dashboard gives trainers filters, charts, a full event timeline per
+session, and a server-rendered PDF report. The Unity client is offline-first: requests are queued
+locally and replayed when the backend is reachable.
 
 ---
 
-## Project Status
+## Contents
 
-✅ **Functional end-to-end.** The Android app now ships both AR and VR training modes, a recorded-session pipeline, and a full trainer dashboard:
-
-- AR Mode — image-target PPE/hazard inspection with holograms, quizzes, and a completion report.
-- VR Mode — Scenario 01 (roof fall, toxic gas, smoke-maze evacuation) and Scenario 02 (controlled blasting and misfire protocol).
-- Recorded sessions — every drill gets a unique `CMVR-...` session ID, shown for ~3.5 s before the scene loads; events, competencies, timing, and outcomes are stored in MongoDB.
-- Trainer dashboard — session table with scenario/status filters, a session detail modal with event timeline, and a server-rendered PDF report per session.
-- Offline-first — Unity queues start/event/complete requests locally and replays them when the backend is reachable.
+- [Key features](#key-features)
+- [System architecture](#system-architecture)
+- [Technology stack](#technology-stack)
+- [Repository structure](#repository-structure)
+- [Prerequisites](#prerequisites)
+- [Running the trainer dashboard](#running-the-trainer-dashboard)
+- [Running the Unity application](#running-the-unity-application)
+- [Connecting the app to the dashboard](#connecting-the-app-to-the-dashboard)
+- [Using the dashboard](#using-the-dashboard)
+- [Training session lifecycle](#training-session-lifecycle)
+- [Documentation](#documentation)
+- [Deployment](#deployment)
+- [Compliance](#compliance)
 
 ---
 
-## Tech Stack
+## Key features
+
+- End-to-end AR and VR training in a single Android app.
+- Procedural, zero-asset simulations: geometry, materials, textures, audio, and UI are generated
+  in C# at runtime.
+- DGMS-aligned competency scoring with per-session pass marks.
+- Unique session IDs, event timelines, device metadata, and outcome summaries.
+- Offline-first telemetry with automatic queue replay.
+- Trainer dashboard with live polling, KPI cards, charts, filters, and a session detail modal.
+- Server-rendered PDF report for every session.
+- Optional AR-marker walking mode for room-scale VR movement on a printed floor marker.
+
+---
+
+## System architecture
+
+```text
+Android app (Unity 6)
+  Main Menu → AR Mode / Scenario 01 / Scenario 02
+       │
+       │ BackendSync: session start, batched events, complete/abandon
+       │ local JSONL queue (offline-first)
+       ▼
+Express 5 API (TrainerDashboard/server.js)
+       │ Mongoose
+       ▼
+MongoDB (local or Atlas)
+       │ REST
+       ▼
+React 19 + Vite dashboard → charts, filters, session detail, PDF
+```
+
+---
+
+## Technology stack
 
 | Layer | Technology |
-|---|---|
-| App (AR + VR) | Unity 6 (6000.5.10f1), C# |
+| :--- | :--- |
+| App | Unity 6 (`6000.5.10f1`), C#, Universal Render Pipeline |
 | AR | AR Foundation, ARCore XR Plugin |
-| VR | XR Interaction Toolkit, OpenXR |
-| Backend | Node.js, Express 5, Mongoose 9, MongoDB, PDFKit |
-| Dashboard | React 19 + Vite + Tailwind CSS + Recharts |
-| Version Control | Git, Git LFS (for large binary assets) |
+| VR / input | XR Interaction Toolkit, OpenXR, Unity Input System |
+| Backend | Node.js 22, Express 5, Mongoose 9, PDFKit |
+| Database | MongoDB (local or MongoDB Atlas) |
+| Dashboard | React 19, Vite 8, Tailwind CSS 4, Recharts, Axios |
+| Reports | PDFKit (server-side) |
+| Assets | Git LFS for large binary files |
 
 ---
 
-## Project Structure
+## Repository structure
 
+```text
+Coal_Mine_ARVR/
+├── README.md                  # This guide
+├── context.md                 # Complete technical reference
+├── docs/
+│   ├── README.md              # Documentation index
+│   ├── scenario1/README.md    # Scenario 01 deep dive
+│   └── scenario2/README.md    # Scenario 02 deep dive
+│
+├── Assets/                    # Unity source
+│   ├── ARImages/              # AR reference targets
+│   ├── Prefabs/               # Reusable prefabs
+│   ├── Scenes/                # MainMenu, ARMode, VRMode, BlastingMode
+│   ├── Scripts/               # C# simulation, menu, and sync logic
+│   ├── Settings/              # URP and image-target assets
+│   ├── TextMesh Pro/          # TMP fonts and shaders
+│   ├── XR/                    # ARCore / OpenXR / simulation loaders
+│   └── XRI/                   # XR Interaction Toolkit settings
+│
+├── Packages/                  # Unity package manifest
+├── ProjectSettings/           # Unity project configuration
+│
+└── TrainerDashboard/          # Backend + trainer dashboard
+    ├── README.md              # Dashboard guide
+    ├── DEPLOYMENT.md          # Atlas + Vercel walkthrough
+    ├── server.js              # Express API and MongoDB model
+    ├── lib/pdfReport.js       # PDF report builder
+    ├── scripts/               # Frontend bundling script
+    └── frontend/              # React + Vite dashboard
+        ├── README.md
+        └── src/
 ```
-CoalMineVR/
-├── Assets/
-│   ├── ARImages/       # Reference images used for AR Image Target recognition
-│   ├── Prefabs/        # Reusable objects (info panel Canvas, placement Cube)
-│   ├── Scenes/         # Unity scenes (MainMenu, ARMode, VRMode, BlastingMode)
-│   ├── Scripts/        # C# scripts (menu, session recorder, AR/VR logic)
-│   └── Settings/       # URP render pipeline & project settings assets
-├── Packages/           # Unity package dependencies
-├── ProjectSettings/    # Unity project configuration
-├── TrainerDashboard/   # Express API + MongoDB + React dashboard + PDF reports
-├── .gitignore          # Unity-specific ignore rules
-└── .gitattributes      # Git LFS tracking rules for large files
-```
+
+Generated folders (`Library/`, `Temp/`, `Logs/`, `UserSettings/`, `.utmp/`, `build/`,
+`node_modules/`) are not part of the source.
 
 ---
 
-## Setup Guide (For Team Members)
+## Prerequisites
 
-### 1. Install required tools
-- [Git](https://git-scm.com)
-- [Git LFS](https://git-lfs.com)
-- [VS Code](https://code.visualstudio.com) with the **C# Dev Kit** extension
-- [Unity Hub](https://unity.com/download)
-- Unity Editor **6000.5.10f1** (install via Unity Hub), with the **Android Build Support** module (including SDK, NDK, OpenJDK)
-
-### 2. Set up Git LFS (one-time, per machine)
-```bash
-git lfs install
-```
-
-### 3. Clone the repository
-```bash
-git clone https://github.com/bramhagulavani/coal-mine-training.git
-```
-
-### 4. Open the project in Unity
-1. Open **Unity Hub → Projects → Add**
-2. Select the cloned `CoalMineVR` folder
-3. Open it — first-time asset import may take several minutes
-
-### 5. Point Unity to VS Code
-`Edit → Preferences → External Tools → External Script Editor → Visual Studio Code`
-
-### 6. Verify setup
-- `File → Build Profiles` should show **Android** as the active platform, with `MainMenu` as scene 0 and `ARMode` as scene 1
-- `Window → Package Manager` should list **AR Foundation**, **ARCore XR Plugin**, **XR Interaction Toolkit**, **OpenXR Plugin**
-- `Assets → Settings → Mobile_Renderer` should have an **AR Background Renderer Feature** listed (required for the camera feed to display — without it the screen shows solid yellow)
-
-### 7. Running on a phone
-- Phone must be **ARCore-supported** (check Google's official list if unsure)
-- Enable **USB debugging** (Settings → About phone → tap Build number 7 times → Developer options → USB debugging)
-- Connect via USB, tap **Allow** on the phone's debugging prompt
-- In Build Profiles, select the phone under **Run Device**, click **Build And Run**
+- **Unity Hub** and **Unity Editor 6000.5.10f1** with Android Build Support (SDK, NDK, OpenJDK).
+- **Node.js 22** and npm.
+- **MongoDB** locally, or a free MongoDB Atlas cluster.
+- **Git** and **Git LFS** (`git lfs install`).
 
 ---
 
-## Daily Git Workflow
+## Running the trainer dashboard
+
+The dashboard has two parts: the Express backend and the React frontend. Run them in two
+terminals.
+
+### 1. Start the backend
 
 ```bash
-# Before starting work
-git pull
-
-# After finishing work
-git add .
-git commit -m "clear description of what changed"
-git push
+cd TrainerDashboard
+npm install
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+npm run dev                   # API at http://localhost:3000
 ```
 
-**Avoid** multiple people editing the same scene file at the same time — this causes merge conflicts that are hard to resolve in Unity scene files.
+Edit `.env` if you need a different MongoDB instance:
+
+```env
+PORT=3000
+MONGODB_URI=mongodb://127.0.0.1:27017/coalminevr
+```
+
+For MongoDB Atlas, use the `mongodb+srv://...` URI from the Atlas dashboard. Without a local
+MongoDB or a configured URI, the API starts but the database routes return a database-unavailable
+response.
+
+Verify the API:
+
+```bash
+curl http://localhost:3000/health
+```
+
+### 2. Start the dashboard frontend
+
+```bash
+cd TrainerDashboard/frontend
+npm install
+npm run dev                   # Dashboard at http://localhost:5173
+```
+
+Open **http://localhost:5173**. During development, Vite proxies `/api` and `/health` to
+`http://localhost:3000`.
+
+### 3. Production-style single server (optional)
+
+```bash
+cd TrainerDashboard
+npm run build                 # builds the frontend and copies it to TrainerDashboard/public
+npm start                     # serves dashboard + API from http://localhost:3000
+```
+
+### Dashboard scripts
+
+| Command | Location | Purpose |
+| :--- | :--- | :--- |
+| `npm run dev` | `TrainerDashboard/` | Start the API with file watching |
+| `npm start` | `TrainerDashboard/` | Start the API |
+| `npm run build` | `TrainerDashboard/` | Build the frontend into `public/` |
+| `npm run dev` | `TrainerDashboard/frontend/` | Start the Vite dev server |
+| `npm run build` | `TrainerDashboard/frontend/` | Build the production bundle |
+| `npm run lint` | `TrainerDashboard/frontend/` | Run Oxlint |
+| `npm run preview` | `TrainerDashboard/frontend/` | Preview the production build |
 
 ---
 
-## Current Features Implemented
+## Running the Unity application
 
-- [x] Main menu with AR Mode, Scenario 01 VR, and Scenario 02 Blasting launch buttons
-- [x] Unique recorded session per drill (`CMVR-...`), with a 3.5 s session-ID splash before scene load
-- [x] Offline-first session recorder: start, batched events, complete/abandon, audit trail, and queued replay
-- [x] AR camera pass-through with six image targets (helmet, mask, danger sign, roof sign, escape route, gas detector)
-- [x] AR quizzes, holographic detector calibration, checklist drawer, and completion report
-- [x] Scenario 01 VR: strata sounding, roof fall, toxic gas blackout, self-rescuer, smoke maze, shaft evacuation
-- [x] Scenario 02 VR: galvanometer checks, sentry posts, firing key, detonation, and misfire cool-down
-- [x] Per-session competency breakdowns, outcome summaries, duration, device metadata, and error counts
-- [x] Trainer dashboard: session list, scenario/mode/status filters, KPI cards, and charts
-- [x] Session detail modal with competency table and event timeline
-- [x] Server-rendered PDF report per session, linked from the dashboard and the Unity debrief/certificate
-- [x] Legacy score-only ingestion retained for older APKs
+1. Open **Unity Hub → Add project from disk** and select this folder.
+2. Open `Assets/Scenes/MainMenu.unity`.
+3. Press **Play** for editor testing:
+   - `WASD` / arrows to move
+   - `Q` / `E` or mouse drag to look
+   - Click or `F` to interact
+   - `ESC` twice to return to the main menu.
+4. For an Android device:
+   - Enable USB debugging and connect the phone.
+   - Open **File → Build Profiles**, select **Android**, choose the device, and click
+     **Build And Run**.
+   - Keep the scene order: `MainMenu`, `ARMode`, `VRMode`, `BlastingMode`.
+
+> AR mode requires an ARCore-supported device. For camera pass-through, the URP mobile renderer
+> must include the **AR Background Renderer Feature**.
 
 ---
 
-## Training Sessions & Reports
+## Connecting the app to the dashboard
 
-1. On the main menu, choose a scenario. The app creates a session ID like
-   `CMVR-S01-20261211-143205-A7F3` and displays it for ~3.5 seconds while the scene loads.
-2. During the drill, phase changes, decisions, violations, quiz answers, and AR scans are logged as events.
-3. On completion (or early exit), the final score, competencies, timing, and outcome are saved to MongoDB.
-4. Open the trainer dashboard at `http://localhost:5173`, click any session row for full detail, or click the
-   PDF icon to download the report. The same PDF link is available from the in-game debrief/certificate.
+1. On the main menu, open **SERVER CONFIG**.
+2. Enter the backend base URL:
+   - Local emulator/device on the same machine: `http://<your-LAN-IP>:3000`
+   - Deployed backend: `https://<your-backend>.vercel.app`
+3. Save. The value is stored in `PlayerPrefs` as `CMVR_BackendUrl`.
+4. Enter a trainee ID in the trainee pill before starting a drill.
 
-Backend API and schema details are documented in [`TrainerDashboard/context.md`](TrainerDashboard/context.md).
+Android 9+ blocks cleartext HTTP by default; use HTTPS or a local network-security configuration
+for plain-HTTP LAN testing.
+
+---
+
+## Using the dashboard
+
+1. Open **http://localhost:5173**.
+2. Live sessions appear in the table and update every 5 seconds when **LIVE SYNC** is enabled.
+3. Filter by mode, scenario, status, or search by session ID, trainee, device, or scenario.
+4. Click a row to open the session detail modal:
+   - metadata and result summary,
+   - competency breakdown,
+   - event timeline with severity,
+   - PDF report download.
+5. If the backend is unreachable, the dashboard shows realistic demo telemetry with an offline
+   banner so the UI remains usable.
+
+---
+
+## Training session lifecycle
+
+1. **Start** — the main menu calls `BackendSync.BeginSession(...)`, generates a session ID such as
+   `CMVR-S01-20261211-143205-A7F3`, and displays it for about 3.5 seconds while the scene loads.
+2. **During the drill** — phase changes, decisions, violations, quiz answers, and scans are
+   logged as batched events.
+3. **Complete or abandon** — the scenario sends the final score, competencies, timing, outcome,
+   and error count. Early exits are recorded as abandoned sessions.
+4. **Sync** — every request is written to `offline_queue.jsonl` before transmission and replayed
+   when the backend is reachable.
+5. **Review** — the dashboard and PDF report present the session.
+
+---
+
+## Documentation
+
+| Document | What it covers |
+| :--- | :--- |
+| [`context.md`](context.md) | Complete technical context: architecture, scenes, scripts, data model, API, configuration, deployment, roadmap |
+| [`docs/scenario1.md`](docs/scenario1.md) | Scenario 01 — roof fall, toxic gas, and smoke-maze evacuation |
+| [`docs/scenario2.md`](docs/scenario2.md) | Scenario 02 — controlled blasting and misfire protocol |
+| [`TrainerDashboard/README.md`](TrainerDashboard/README.md) | Backend and dashboard guide, API overview, run commands |
+| [`TrainerDashboard/frontend/README.md`](TrainerDashboard/frontend/README.md) | React dashboard structure, scripts, and integration |
+| [`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md) | MongoDB Atlas, Vercel, and Render deployment |
 
 ---
 
 ## Deployment
 
-The backend and dashboard are ready for a free cloud deployment:
+The recommended free deployment is:
 
-1. Create a **MongoDB Atlas M0** cluster and a dedicated read/write user.
-2. Deploy `TrainerDashboard/` to **Vercel** (Root Directory `TrainerDashboard`, env `MONGODB_URI`).
-   Vercel auto-detects the Express app exported by `server.js`; no adapter or rewrite files are needed.
-3. Deploy `TrainerDashboard/frontend/` to a second **Vercel** project
-   (Root Directory `TrainerDashboard/frontend`, env `VITE_API_URL=https://<backend>.vercel.app`).
-4. In the Unity app, open **SERVER CONFIG** and set the backend URL.
+1. **MongoDB Atlas M0** for the database.
+2. **Vercel** for the Express API (root directory `TrainerDashboard`, env `MONGODB_URI`).
+3. **Vercel** for the dashboard (root directory `TrainerDashboard/frontend`, env
+   `VITE_API_URL=https://<backend>.vercel.app`).
+4. Point the Unity **SERVER CONFIG** at the deployed backend URL.
 
-Step-by-step instructions, Atlas setup, Render alternative, and troubleshooting are in
-[`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md).
-
----
-
-## Content Source
-
-AR item content is based on a domain survey grounded in the SIH 2022 problem statement **NC737** (Coal India Limited), covering the equipment and warning signs real miners rely on underground.
+The backend can also serve the dashboard and API from one Vercel project. Full steps and
+troubleshooting are in [`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md).
 
 ---
 
-## Team
+## Compliance
 
-| Name | Roll No. |
-|---|---|
-| Krushnansh Sanjay Meher | 1252030009 |
-| Harshvardhan Shivaji Dhere | 1252030014 |
-| Atharv Dilip Rahate | 1252030026 |
-| Bramha Vinayak Gulavani | 12520068 |
+The training content follows concepts from the **Coal Mines Regulations, 2017** and DGMS guidance,
+including strata testing (CMR 104), gas precautions (CMR 123–124), and explosives/misfire safety
+(CMR 160–175). The project is aligned with the SIH 2022 problem statement **NC737** (Coal India
+Limited) on AR/VR safety training for underground coal mines.
 
-**Guide:** Prof. Kalyani Ghuge — Department of CSE (AIML), Vishwakarma Institute of Technology
+The simulations are training aids and do not replace statutory mine-rescue training,
+site-specific procedures, or supervised operations.

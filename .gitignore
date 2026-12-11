@@ -25,6 +25,7 @@
 /[Aa]ssets/Unity.VisualScripting.Generated/VisualScripting.Core/Property Providers
 /[Aa]ssets/Unity.VisualScripting.Generated/VisualScripting.Core/Property Providers.meta
 /[Aa]ssets/SceneDependencyCache*
+/[Aa]ssets/_Recovery/
 /UIElementsSchema/
 /[Aa]ssets/[Ii]n it[Tt]est[Ss]cene*.unity*
 InitTestScene*.unity*
