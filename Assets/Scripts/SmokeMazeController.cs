@@ -1,7 +1,7 @@
 // =====================================================================================
 //  SmokeMazeController.cs
 //  CoalMineVR - Zero-visibility coal dust evacuation sequence (v3, cinematic)
-//  VIT Pune | CSE (AI & ML) | Guide: Prof. Kalyani Ghuge
+//  CoalMineVR industrial safety training platform
 //
 //  Target: Unity 6 (6000.5.x) + URP 17.5, Android 10+ (API 29+), IL2CPP ARM64, 60 FPS.
 //

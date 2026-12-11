@@ -1,7 +1,7 @@
 {
   "name": "trainerdashboard",
   "version": "1.0.0",
-  "description": "",
+  "description": "CoalMineVR trainer dashboard API, MongoDB telemetry, and PDF reports",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

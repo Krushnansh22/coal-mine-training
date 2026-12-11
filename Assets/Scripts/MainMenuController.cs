@@ -1,7 +1,7 @@
 // =====================================================================
 //  MainMenuController.cs  -  CoalMineVR home screen (v6)
 //  "Obsidian Glass & Precision Telemetry"
-//  VIT Pune | CSE (AI & ML) | Guide: Prof. Kalyani Ghuge
+//  CoalMineVR industrial safety training platform
 //
 //  Engine : Unity 6 (6000.5.x) + URP 17.5 | Android 10+ (API 29+), IL2CPP, ARM64
 //
@@ -147,7 +147,6 @@ public class MainMenuController : MonoBehaviour
     // Old serialized defaults (scenes saved with v4/v5 still carry them).
     const string LegacyTitle       = "MINE DISPATCH CONSOLE";
     const string LegacySubtitle    = "AR / VR SAFETY TRAINING & ASSESSMENT";
-    const string LegacyInstitution = "VIT PUNE  |  CSE (AI & ML)";
 
     // ---------- modal state: one coroutine handle + state per dialog ----------
     class ModalState
@@ -284,7 +283,6 @@ public class MainMenuController : MonoBehaviour
 
         consoleTitle    = Modernize(consoleTitle, LegacyTitle, "COALMINE VR");
         consoleSubtitle = Modernize(consoleSubtitle, LegacySubtitle, "UNDERGROUND SAFETY & EMERGENCY SIMULATOR");
-        institution     = Modernize(institution, LegacyInstitution, "VIT PUNE  -  CSE AI&ML");
 
         string fallbackId = string.IsNullOrEmpty(operatorId) ? DefaultTraineeId : operatorId;
         activeTraineeId = SanitizeId(PlayerPrefs.GetString(TraineeIdPrefKey, fallbackId));
