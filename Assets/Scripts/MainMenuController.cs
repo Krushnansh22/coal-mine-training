@@ -40,7 +40,7 @@
 //     sanitised to A-Z 0-9 - _ . (max 16), saved on every edit and
 //     committed before any scene load.
 //   - SERVER CONFIG: PlayerPrefs "CMVR_BackendUrl"
-//     (default http://127.0.0.1:3000), SAVE / RESET DEFAULT / CLOSE.
+//     (default https://coal-mine-training.vercel.app), SAVE / RESET DEFAULT / OPEN DASHBOARD / CLOSE.
 //   - Scenario 01 deployment: standard joystick / gyro or AR floor marker,
 //     handed over with PlayerPrefs "CMVR_UseMarker".
 //   - Scenario 02: controlled blasting scene.
@@ -79,7 +79,7 @@ public class MainMenuController : MonoBehaviour
 
     [Header("Backend")]
     [Tooltip("Default backend API URL. The live value is edited with SERVER CONFIG and stored in PlayerPrefs CMVR_BackendUrl.")]
-    public string defaultBackendUrl = "http://127.0.0.1:3000";
+    public string defaultBackendUrl = BackendSync.ProductionBackendUrl;
 
     [Header("Look")]
     [Tooltip("Optional background photo (e.g. MainMenuMineBackground). If empty, the script reuses a sprite named *Background* found in the scene.")]
@@ -1033,7 +1033,7 @@ public class MainMenuController : MonoBehaviour
     // =================================================================
     void BuildConfigModal(Transform parent)
     {
-        configModal = NewModal("ServerConfigModal", parent, 376f, CloseConfigModal, ColCyan, ColCyanHi, iconGear,
+        configModal = NewModal("ServerConfigModal", parent, 450f, CloseConfigModal, ColCyan, ColCyanHi, iconGear,
                                "BACKEND LINK", "SERVER CONFIG",
                                "Backend API used by BackendSync to upload drill results to the Trainer Dashboard. Stored on this device - no rebuild needed.");
         RectTransform panel = configModal.panel;
@@ -1074,6 +1074,10 @@ public class MainMenuController : MonoBehaviour
         hlg.childForceExpandHeight = true;
         PrimaryButton(row, "BtnSaveUrl", "SAVE", ColEmerald, ColEmeraldHi, SaveBackendUrl, FsButton);
         GhostButton(row, "BtnResetUrl", "RESET DEFAULT", ColText, ResetBackendUrl, FsButton);
+
+        Button dashboard = GhostButton(panel, "BtnOpenDashboard", "OPEN DASHBOARD", ColCyanHi,
+                                       () => Application.OpenURL(BackendSync.ProductionBackendUrl + "/"), FsButton);
+        TopStrip((RectTransform)dashboard.transform, 36f, 36f, 600f, TouchMin);
 
         Button close = GhostButton(panel, "BtnCloseConfig", "CLOSE", ColMuted, CloseConfigModal, FsButton);
         BottomStrip((RectTransform)close.transform, 36f, 36f, 32f, TouchMin);
@@ -1126,8 +1130,7 @@ public class MainMenuController : MonoBehaviour
 
     string GetBackendUrl()
     {
-        string u = PlayerPrefs.GetString(BackendUrlPrefKey, defaultBackendUrl);
-        return string.IsNullOrEmpty(u) ? defaultBackendUrl : u;
+        return BackendSync.GetConfiguredBackendUrl(defaultBackendUrl);
     }
 
     // Accepts "host:port" (adds http://), trims trailing slashes, rejects anything that is not http(s).

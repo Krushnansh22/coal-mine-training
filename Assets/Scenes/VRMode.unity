@@ -535,7 +535,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 97d9896c7e3f5b043bcc131b6b5a35c3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BackendSync
-  backendUrl: http://localhost:3000/api/sessions
+  backendUrl: https://coal-mine-training.vercel.app
   requestTimeoutSeconds: 8
 --- !u!4 &2027821364
 Transform:
