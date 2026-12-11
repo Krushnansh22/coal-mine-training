@@ -36,7 +36,12 @@ import SessionDetailModal from './components/SessionDetailModal';
 
 // API Base URL - Uses Vite proxy (/api) by default, or points directly to localhost:3000
 // Normalize the API base so a trailing slash in VITE_API_URL does not create "//api" paths.
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '');
+// An empty value (or "/") means "same origin", which is what the single-project
+// Vercel deployment uses because the API and dashboard share one URL.
+const RAW_API_URL = import.meta.env.VITE_API_URL;
+const API_BASE_URL = (
+  RAW_API_URL === undefined || RAW_API_URL === null ? 'http://localhost:3000' : RAW_API_URL
+).replace(/\/+$/, '');
 
 const SCENARIO_LABELS = {
   S01_ROOF_GAS_SMOKE: 'S01 Roof / Gas / Smoke',
@@ -207,7 +212,7 @@ export default function App() {
     } catch (err) {
       console.warn('Backend unavailable, falling back to offline demo records:', err.message);
       setBackendConnected(false);
-      setError(`Cannot reach backend at ${API_BASE_URL}. Showing demo training telemetry.`);
+      setError(`Cannot reach backend at ${API_BASE_URL || window.location.origin}. Showing demo training telemetry.`);
       // If no data loaded yet, show demo data
       setSessions((prev) => (prev.length > 0 && !isUsingDemo ? prev : DEMO_SESSIONS));
       setIsUsingDemo(true);
@@ -385,7 +390,13 @@ export default function App() {
                 }`}
               >
                 <Database className="w-3.5 h-3.5" />
-                <span>{backendConnected ? 'API CONNECTED (PORT 3000)' : 'OFFLINE / DEMO TELEMETRY'}</span>
+                <span>
+                  {backendConnected
+                    ? API_BASE_URL
+                      ? `API CONNECTED · ${API_BASE_URL.replace(/^https?:\/\//, '')}`
+                      : 'API CONNECTED'
+                    : 'OFFLINE / DEMO TELEMETRY'}
+                </span>
               </div>
 
               {/* Auto Refresh Toggle */}

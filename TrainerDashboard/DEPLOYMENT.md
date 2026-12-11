@@ -7,6 +7,13 @@ This guide takes the project from local development to a free public deployment:
 - **Vercel** for the React dashboard (`TrainerDashboard/frontend/`)
 - **Unity** pointed at the deployed API URL
 
+There are two supported layouts:
+
+| Layout | URLs | Use when |
+| :--- | :--- | :--- |
+| **Single project** (section 0) | one `https://app.vercel.app` for dashboard + API | you want one permanent link for Unity and the trainers |
+| **Two projects** (sections 3–4) | `https://api.vercel.app` + `https://dashboard.vercel.app` | you want independent redeploys of each half |
+
 The repository is already structured for Vercel's zero-configuration Express support — no extra
 adapter files or rewrite rules are needed:
 
@@ -19,6 +26,60 @@ adapter files or rewrite rules are needed:
 | Frontend env template | `TrainerDashboard/frontend/.env.example` |
 
 ---
+
+## 0. Single-project deployment (one URL for dashboard + API)
+
+This is the simplest option and the one recommended for the Unity app: the dashboard is
+served from Vercel's CDN at `/`, and every API route stays on the Express function at
+`/api/*`. There is only one permanent URL to configure in Unity.
+
+How it works:
+
+- `npm run build` (in `TrainerDashboard/`) builds the Vite dashboard and copies
+  `frontend/dist` into `TrainerDashboard/public/`.
+- Vercel serves `public/**` as static files and sends every other request to
+  `TrainerDashboard/server.js`, which exports the Express app.
+- `VITE_API_URL=/` makes the dashboard call the same origin, so no CORS or second URL
+  is involved.
+
+### Steps
+
+1. Push the repository to GitHub.
+2. Vercel → **Add New → Project** → import the repository.
+3. Configure:
+   - **Project Name:** `coalminevr-app`
+   - **Root Directory:** `TrainerDashboard`
+   - **Framework Preset:** `Express`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** leave empty
+4. **Environment Variables** (Production, Preview, Development):
+
+   | Name | Value |
+   | :--- | :--- |
+   | `MONGODB_URI` | your Atlas connection string |
+   | `VITE_API_URL` | `/` |
+
+   `VITE_API_URL=/` is baked in at build time and resolves to same-origin requests. Do not
+   add `PORT`.
+5. **Deploy**.
+
+### Verify
+
+```bash
+curl -I https://your-app.vercel.app/           # 200, text/html
+curl    https://your-app.vercel.app/health     # database: "connected"
+curl    https://your-app.vercel.app/api/sessions
+```
+
+Open `https://your-app.vercel.app/` in a browser: it must show the dashboard with
+**API CONNECTED**. Unity then uses that same URL in **SERVER CONFIG**.
+
+> Local development is unchanged: run `npm start` in `TrainerDashboard/` (API on :3000)
+> and `npm run dev` in `TrainerDashboard/frontend/` (dashboard on :5173, proxied to :3000).
+> `public/` is generated and git-ignored.
+
+---
+
 
 ## 1. Create the MongoDB Atlas cluster
 
@@ -190,6 +251,9 @@ No adapter files or rewrite rules are needed; `server.js` still listens normally
 
 | Symptom | Likely cause | Fix |
 | :--- | :--- | :--- |
+| `500 FUNCTION_INVOCATION_FAILED` on every URL | The function crashed at boot, almost always because `MONGODB_URI` was missing or wrong when it started | Add the variable under **Settings → Environment Variables**, then **Redeploy** (new env vars only apply to new deployments). The server now stays alive without the DB, so `/health` should report `disconnected` instead of a 500 |
+| Single-project root returns JSON instead of the dashboard | `public/` was not generated | Build Command must be `npm run build`; the build log should end with "Dashboard bundled into public/" |
+| Single-project dashboard says OFFLINE / demo | `VITE_API_URL` is not `/` | Set `VITE_API_URL=/` and redeploy (it is baked in at build time) |
 | `/health` returns `database: "disconnected"` | Wrong URI, unencoded password, or Atlas network access | Re-check `MONGODB_URI`, URL-encode the password, allow `0.0.0.0/0` |
 | Data routes return `503 Database unavailable` | MongoDB connection failed during the request | Check Vercel function logs; verify Atlas user role and URI |
 | Dashboard shows demo data / `API CONNECTED` fails | `VITE_API_URL` missing or pointing at `localhost` | Set the backend URL in Vercel and redeploy the frontend |
