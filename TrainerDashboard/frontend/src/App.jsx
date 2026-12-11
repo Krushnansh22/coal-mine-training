@@ -274,28 +274,35 @@ export default function App() {
     });
   }, [sessions]);
 
+  const attemptData = useMemo(() => processedData.flatMap((session) =>
+    session.trainingSession ? (session.attempts || []).map((attempt) => ({
+      ...attempt, traineeId: session.traineeId, isPass: attempt.passed,
+      shortTime: new Date(attempt.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    })) : [session]
+  ), [processedData]);
+
   // Aggregate KPI stats
   const stats = useMemo(() => {
     const total = processedData.length;
     if (total === 0)
       return { total: 0, passRate: 0, avgPercentage: 0, vrCount: 0, arCount: 0, passCount: 0 };
 
-    const completed = processedData.filter((s) => s.status !== 'in_progress');
+    const completed = attemptData.filter((s) => s.status === 'completed');
     const passCount = completed.filter((s) => s.isPass).length;
     const passRate = completed.length > 0 ? Math.round((passCount / completed.length) * 100) : 0;
-    const sumPercentage = processedData.reduce((acc, curr) => acc + curr.percentage, 0);
-    const avgPercentage = Math.round(sumPercentage / total);
-    const vrCount = processedData.filter((s) => s.mode === 'VR').length;
-    const arCount = processedData.filter((s) => s.mode === 'AR').length;
+    const sumPercentage = completed.reduce((acc, curr) => acc + curr.percentage, 0);
+    const avgPercentage = completed.length ? Math.round(sumPercentage / completed.length) : 0;
+    const vrCount = attemptData.filter((s) => s.mode === 'VR').length;
+    const arCount = attemptData.filter((s) => s.mode === 'AR').length;
 
-    return { total, passCount, passRate, avgPercentage, vrCount, arCount };
-  }, [processedData]);
+    return { total, passCount, passRate, avgPercentage, vrCount, arCount, completedCount: completed.length };
+  }, [processedData, attemptData]);
 
   // Every scenario code present in the current data set (for the filter dropdown).
   const scenarioOptions = useMemo(() => {
-    const keys = Array.from(new Set(processedData.map((s) => s.scenario).filter(Boolean)));
+    const keys = Array.from(new Set(attemptData.map((s) => s.scenario).filter(Boolean)));
     return keys.sort();
-  }, [processedData]);
+  }, [attemptData]);
 
   // Filtered sessions for the trainee table
   const filteredSessions = useMemo(() => {
@@ -307,22 +314,25 @@ export default function App() {
         (item.deviceModel && item.deviceModel.toLowerCase().includes(q)) ||
         (item.scenarioLabel && item.scenarioLabel.toLowerCase().includes(q));
 
-      const matchMode = modeFilter === 'ALL' || item.mode === modeFilter;
-      const matchScenario = scenarioFilter === 'ALL' || item.scenario === scenarioFilter;
+      const attempts = item.trainingSession ? item.attempts || [] : [item];
+      const matchAttempt = (modeFilter === 'ALL' && scenarioFilter === 'ALL') || attempts.some((attempt) =>
+        (modeFilter === 'ALL' || attempt.mode === modeFilter) &&
+        (scenarioFilter === 'ALL' || attempt.scenario === scenarioFilter));
+
       const matchStatus =
         statusFilter === 'ALL' ||
-        (statusFilter === 'PASS' && item.isPass) ||
-        (statusFilter === 'FAIL' && !item.isPass && item.status !== 'in_progress') ||
+        (statusFilter === 'PASS' && attempts.some((attempt) => attempt.status === 'completed' && attempt.passed)) ||
+        (statusFilter === 'FAIL' && attempts.some((attempt) => attempt.status === 'completed' && !attempt.passed)) ||
         (statusFilter === 'IN_PROGRESS' && item.status === 'in_progress');
 
-      return matchSearch && matchMode && matchScenario && matchStatus;
+      return matchSearch && matchAttempt && matchStatus;
     });
   }, [processedData, searchQuery, modeFilter, scenarioFilter, statusFilter]);
 
   // Chart data: Chronological progression (oldest to newest for visual timeline)
   const timelineChartData = useMemo(() => {
-    return [...processedData]
-      .reverse()
+    return attemptData.filter((attempt) => attempt.status === 'completed')
+      .sort((a, b) => new Date(a.startedAt || a.timestamp) - new Date(b.startedAt || b.timestamp))
       .map((item, index) => ({
         index: index + 1,
         traineeId: item.traineeId,
@@ -333,7 +343,7 @@ export default function App() {
         label: `${item.traineeId} (${item.shortTime})`,
         isPass: item.isPass,
       }));
-  }, [processedData]);
+  }, [attemptData]);
 
   // Mode ratio data for Pie Chart
   const modeChartData = useMemo(() => {
@@ -475,7 +485,7 @@ export default function App() {
               {stats.passRate}%
             </div>
             <div className="text-[11px] text-slate-400 font-mono mt-1">
-              {stats.passCount} of {stats.total} trainees qualified
+              {stats.passCount} of {stats.completedCount || 0} completed runs passed
             </div>
           </div>
 
@@ -507,7 +517,7 @@ export default function App() {
                   <span>TRAINEE SCORE PERFORMANCE TIMELINE</span>
                 </h2>
                 <p className="text-xs text-slate-400 font-mono">
-                  Visual score percentage per training session with the scenario pass band (75-80%)
+                  Scores by completed scenario attempt
                 </p>
               </div>
 
@@ -778,7 +788,7 @@ export default function App() {
               <tbody className="divide-y divide-[#1e2535]">
                 {filteredSessions.length > 0 ? (
                   filteredSessions.map((session) => {
-                    const isBelowThreshold = !session.isPass;
+                    const isBelowThreshold = !session.trainingSession && !session.isPass;
                     const isLive = session.status === 'in_progress';
                     const isAbandoned = session.status === 'abandoned';
                     const rowKey = session.sessionId || session._id;
@@ -824,7 +834,7 @@ export default function App() {
                         {/* Scenario */}
                         <td className="py-3.5 px-4 text-slate-300">
                           <span className="inline-block max-w-[180px] truncate" title={session.scenarioLabel}>
-                            {session.scenarioLabel}
+                            {session.trainingSession ? `${session.attempts?.length || 0} runs` : session.scenarioLabel}
                           </span>
                         </td>
 
@@ -883,6 +893,8 @@ export default function App() {
                               <AlertTriangle className="w-3 h-3" />
                               ABANDONED
                             </span>
+                          ) : session.trainingSession ? (
+                            <span className="text-emerald-300">COMPLETED</span>
                           ) : isBelowThreshold ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-900/50 text-[#F87171] border border-red-700/60">
                               <AlertTriangle className="w-3 h-3" />
@@ -895,7 +907,7 @@ export default function App() {
                             </span>
                           )}
                           <div className="text-[10px] text-slate-500 mt-1 font-mono">
-                            pass ≥ {session.passMarkPct}%
+                            {session.trainingSession ? "Completed runs" : `pass ≥ ${session.passMarkPct}%`}
                           </div>
                         </td>
 
