@@ -1,0 +1,8 @@
+/*
+!TrainerDashboard
+TrainerDashboard/node_modules
+TrainerDashboard/frontend/node_modules
+TrainerDashboard/frontend/dist
+TrainerDashboard/public
+TrainerDashboard/.env*
+!TrainerDashboard/.env.example
