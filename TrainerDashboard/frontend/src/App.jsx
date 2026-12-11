@@ -21,7 +21,6 @@ import {
   ShieldCheck,
   RefreshCw,
   Search,
-  Filter,
   Layers,
   Smartphone,
   Glasses,
@@ -30,66 +29,118 @@ import {
   Activity,
   CheckCircle2,
   Database,
-  ArrowUpRight,
-  Sparkles,
+  FileDown,
+  Eye,
 } from 'lucide-react';
+import SessionDetailModal from './components/SessionDetailModal';
 
 // API Base URL - Uses Vite proxy (/api) by default, or points directly to localhost:3000
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+// Normalize the API base so a trailing slash in VITE_API_URL does not create "//api" paths.
+const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '');
+
+const SCENARIO_LABELS = {
+  S01_ROOF_GAS_SMOKE: 'S01 Roof / Gas / Smoke',
+  S02_BLASTING: 'S02 Blasting & Misfire',
+  AR_PPE_INSPECTION: 'AR PPE Inspection',
+  LEGACY_CLIENT: 'Legacy Submission',
+  UNKNOWN: 'Unclassified',
+};
 
 // Fallback demo data to showcase the industrial UI if backend is empty or unreachable
 const DEMO_SESSIONS = [
   {
     _id: 'demo-1',
+    sessionId: 'CMVR-S01-20261211-091402-A7F3',
     traineeId: 'MINER-084',
     mode: 'VR',
-    score: 95,
-    totalAnswered: 10,
+    scenario: 'S01_ROOF_GAS_SMOKE',
+    status: 'completed',
+    score: 3,
+    totalAnswered: 4,
+    percentage: 75,
+    passMark: 0.75,
+    passed: true,
+    durationSeconds: 412,
     deviceModel: 'Meta Quest 3',
     timestamp: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
   },
   {
     _id: 'demo-2',
+    sessionId: 'CMVR-S02-20261211-081133-B2C9',
     traineeId: 'MINER-102',
     mode: 'VR',
-    score: 80,
+    scenario: 'S02_BLASTING',
+    status: 'completed',
+    score: 7,
     totalAnswered: 10,
+    percentage: 70,
+    passMark: 0.75,
+    passed: false,
+    durationSeconds: 655,
     deviceModel: 'Meta Quest Pro',
     timestamp: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
   },
   {
     _id: 'demo-3',
+    sessionId: 'CMVR-AR-20261211-074510-44DE',
     traineeId: 'SAFETY-019',
     mode: 'AR',
-    score: 60,
-    totalAnswered: 10,
+    scenario: 'AR_PPE_INSPECTION',
+    status: 'completed',
+    score: 5,
+    totalAnswered: 6,
+    percentage: 83.3,
+    passMark: 0.8,
+    passed: true,
+    durationSeconds: 288,
     deviceModel: 'Samsung Galaxy Tab Active 4 Pro',
     timestamp: new Date(Date.now() - 1000 * 60 * 70).toISOString(),
   },
   {
     _id: 'demo-4',
+    sessionId: 'CMVR-S01-20261211-065502-91AB',
     traineeId: 'MINER-055',
     mode: 'VR',
-    score: 50,
-    totalAnswered: 10,
+    scenario: 'S01_ROOF_GAS_SMOKE',
+    status: 'abandoned',
+    score: 1,
+    totalAnswered: 4,
+    percentage: 25,
+    passMark: 0.75,
+    passed: false,
+    durationSeconds: 141,
     deviceModel: 'HTC Vive Focus 3',
     timestamp: new Date(Date.now() - 1000 * 60 * 110).toISOString(),
   },
   {
     _id: 'demo-5',
+    sessionId: 'CMVR-AR-20261211-060210-6F30',
     traineeId: 'ENGINEER-007',
     mode: 'AR',
-    score: 90,
-    totalAnswered: 10,
+    scenario: 'AR_PPE_INSPECTION',
+    status: 'completed',
+    score: 6,
+    totalAnswered: 6,
+    percentage: 100,
+    passMark: 0.8,
+    passed: true,
+    durationSeconds: 322,
     deviceModel: 'RealWear Navigator 520',
     timestamp: new Date(Date.now() - 1000 * 60 * 160).toISOString(),
   },
   {
     _id: 'demo-6',
+    sessionId: 'CMVR-S02-20261210-174928-C0D2',
     traineeId: 'MINER-133',
     mode: 'VR',
-    score: 70,
+    scenario: 'S02_BLASTING',
+    status: 'completed',
+    score: 8,
     totalAnswered: 10,
+    percentage: 80,
+    passMark: 0.75,
+    passed: true,
+    durationSeconds: 780,
     deviceModel: 'Meta Quest 3',
     timestamp: new Date(Date.now() - 1000 * 60 * 240).toISOString(),
   },
@@ -103,9 +154,11 @@ export default function App() {
   const [isUsingDemo, setIsUsingDemo] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL'); // ALL, VR, AR
-  const [statusFilter, setStatusFilter] = useState('ALL'); // ALL, PASS, FAIL
+  const [scenarioFilter, setScenarioFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // ALL, PASS, FAIL, IN_PROGRESS
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(new Date());
+  const [selectedSession, setSelectedSession] = useState(null);
 
   // Format nice timestamps for display
   const formatTimestamp = (dateString) => {
@@ -126,23 +179,31 @@ export default function App() {
   const fetchSessions = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
     try {
-      // First try relative path (via Vite proxy) or direct backend URL
-      const response = await axios.get(`${API_BASE_URL}/api/dashboard/results`, {
-        timeout: 4000,
-      });
-
-      if (response.data && Array.isArray(response.data.data)) {
-        if (response.data.data.length > 0) {
-          setSessions(response.data.data);
-          setIsUsingDemo(false);
-        } else {
-          // If database is currently empty, load demo records so UI isn't blank
-          setSessions(DEMO_SESSIONS);
-          setIsUsingDemo(true);
-        }
-        setBackendConnected(true);
-        setError(null);
+      // Preferred: paginated session endpoint with rich telemetry.
+      let rows = [];
+      try {
+        const response = await axios.get(`${API_BASE_URL}/api/sessions`, {
+          params: { limit: 250 },
+          timeout: 5000,
+        });
+        if (response.data && Array.isArray(response.data.data)) rows = response.data.data;
+      } catch {
+        // Older backends only expose /api/dashboard/results.
+        const legacy = await axios.get(`${API_BASE_URL}/api/dashboard/results`, { timeout: 5000 });
+        if (legacy.data && Array.isArray(legacy.data.data)) rows = legacy.data.data;
       }
+
+      if (rows.length > 0) {
+        setSessions(rows);
+        setIsUsingDemo(false);
+      } else {
+        // The API answered but the database has no sessions. Never invent rows
+        // here: the trainer must be able to trust that every row is a real record.
+        setSessions([]);
+        setIsUsingDemo(false);
+      }
+      setBackendConnected(true);
+      setError(null);
     } catch (err) {
       console.warn('Backend unavailable, falling back to offline demo records:', err.message);
       setBackendConnected(false);
@@ -173,15 +234,37 @@ export default function App() {
   // Helper calculations for metrics and analytics
   const processedData = useMemo(() => {
     return sessions.map((item) => {
-      const total = Number(item.totalAnswered) || 1;
+      const total = Number(item.totalAnswered) || 0;
       const scoreNum = Number(item.score) || 0;
-      const percentage = Math.round((scoreNum / total) * 100);
-      const isPass = percentage >= 70;
+      const percentage =
+        item.percentage !== undefined && item.percentage !== null
+          ? Number(item.percentage)
+          : total > 0
+            ? Math.round((scoreNum / total) * 1000) / 10
+            : 0;
+      const passMark =
+        item.passMark !== undefined && item.passMark !== null ? Number(item.passMark) : 0.7;
+      const isPass = typeof item.passed === 'boolean' ? item.passed : percentage >= passMark * 100;
+      const status = item.status || 'completed';
+      const scenario = item.scenario || 'UNKNOWN';
       return {
         ...item,
         percentage,
+        passMarkPct: Math.round(passMark * 100),
         isPass,
-        shortTime: new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        status,
+        scenario,
+        scenarioLabel: SCENARIO_LABELS[scenario] || item.scenarioTitle || scenario,
+        durationLabel:
+          item.durationSeconds !== undefined && item.durationSeconds !== null
+            ? `${Math.floor(item.durationSeconds / 60)}m ${Math.round(item.durationSeconds % 60)
+                .toString()
+                .padStart(2, '0')}s`
+            : '—',
+        shortTime: new Date(item.timestamp || item.completedAt || item.startedAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
       };
     });
   }, [sessions]);
@@ -189,10 +272,12 @@ export default function App() {
   // Aggregate KPI stats
   const stats = useMemo(() => {
     const total = processedData.length;
-    if (total === 0) return { total: 0, passRate: 0, avgPercentage: 0, vrCount: 0, arCount: 0 };
+    if (total === 0)
+      return { total: 0, passRate: 0, avgPercentage: 0, vrCount: 0, arCount: 0, passCount: 0 };
 
-    const passCount = processedData.filter((s) => s.isPass).length;
-    const passRate = Math.round((passCount / total) * 100);
+    const completed = processedData.filter((s) => s.status !== 'in_progress');
+    const passCount = completed.filter((s) => s.isPass).length;
+    const passRate = completed.length > 0 ? Math.round((passCount / completed.length) * 100) : 0;
     const sumPercentage = processedData.reduce((acc, curr) => acc + curr.percentage, 0);
     const avgPercentage = Math.round(sumPercentage / total);
     const vrCount = processedData.filter((s) => s.mode === 'VR').length;
@@ -201,22 +286,33 @@ export default function App() {
     return { total, passCount, passRate, avgPercentage, vrCount, arCount };
   }, [processedData]);
 
+  // Every scenario code present in the current data set (for the filter dropdown).
+  const scenarioOptions = useMemo(() => {
+    const keys = Array.from(new Set(processedData.map((s) => s.scenario).filter(Boolean)));
+    return keys.sort();
+  }, [processedData]);
+
   // Filtered sessions for the trainee table
   const filteredSessions = useMemo(() => {
     return processedData.filter((item) => {
+      const q = searchQuery.toLowerCase();
       const matchSearch =
-        item.traineeId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.deviceModel && item.deviceModel.toLowerCase().includes(searchQuery.toLowerCase()));
+        (item.sessionId || '').toLowerCase().includes(q) ||
+        (item.traineeId || '').toLowerCase().includes(q) ||
+        (item.deviceModel && item.deviceModel.toLowerCase().includes(q)) ||
+        (item.scenarioLabel && item.scenarioLabel.toLowerCase().includes(q));
 
       const matchMode = modeFilter === 'ALL' || item.mode === modeFilter;
+      const matchScenario = scenarioFilter === 'ALL' || item.scenario === scenarioFilter;
       const matchStatus =
         statusFilter === 'ALL' ||
         (statusFilter === 'PASS' && item.isPass) ||
-        (statusFilter === 'FAIL' && !item.isPass);
+        (statusFilter === 'FAIL' && !item.isPass && item.status !== 'in_progress') ||
+        (statusFilter === 'IN_PROGRESS' && item.status === 'in_progress');
 
-      return matchSearch && matchMode && matchStatus;
+      return matchSearch && matchMode && matchScenario && matchStatus;
     });
-  }, [processedData, searchQuery, modeFilter, statusFilter]);
+  }, [processedData, searchQuery, modeFilter, scenarioFilter, statusFilter]);
 
   // Chart data: Chronological progression (oldest to newest for visual timeline)
   const timelineChartData = useMemo(() => {
@@ -355,7 +451,7 @@ export default function App() {
             <div className="text-2xl sm:text-3xl font-extrabold font-mono text-[#FFD966]">
               {stats.avgPercentage}%
             </div>
-            <div className="text-[11px] text-slate-400 font-mono mt-1">Benchmark: 70% required</div>
+            <div className="text-[11px] text-slate-400 font-mono mt-1">Scenario pass marks: 75% / 80%</div>
           </div>
 
           {/* Card 3: Safety Compliance / Pass Rate */}
@@ -400,7 +496,7 @@ export default function App() {
                   <span>TRAINEE SCORE PERFORMANCE TIMELINE</span>
                 </h2>
                 <p className="text-xs text-slate-400 font-mono">
-                  Visual score percentage per training session with safety pass line at 70%
+                  Visual score percentage per training session with the scenario pass band (75-80%)
                 </p>
               </div>
 
@@ -408,11 +504,11 @@ export default function App() {
               <div className="flex items-center gap-3 text-xs font-mono">
                 <span className="flex items-center gap-1.5 text-slate-300">
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#4ADE80]" />
-                  Pass (≥70%)
+                  Pass
                 </span>
                 <span className="flex items-center gap-1.5 text-slate-300">
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#F87171]" />
-                  Failed (&lt;70%)
+                  Failed
                 </span>
               </div>
             </div>
@@ -460,12 +556,12 @@ export default function App() {
                   />
                   {/* Passing Threshold 70% Reference Line */}
                   <ReferenceLine
-                    y={70}
+                    y={75}
                     stroke="#FFD966"
                     strokeDasharray="4 4"
                     strokeWidth={1.5}
                     label={{
-                      value: 'PASS REQUIREMENT (70%)',
+                      value: 'SCENARIO PASS BAND (75-80%)',
                       position: 'insideTopRight',
                       fill: '#FFD966',
                       fontSize: 10,
@@ -476,7 +572,7 @@ export default function App() {
                     {timelineChartData.map((entry, index) => (
                       <Cell
                         key={`cell-${index}`}
-                        fill={entry.percentage >= 70 ? '#4ADE80' : '#F87171'}
+                        fill={entry.isPass ? '#4ADE80' : '#F87171'}
                         fillOpacity={0.85}
                       />
                     ))}
@@ -609,12 +705,28 @@ export default function App() {
                 ))}
               </div>
 
+              {/* Scenario Filter Dropdown */}
+              <select
+                value={scenarioFilter}
+                onChange={(e) => setScenarioFilter(e.target.value)}
+                className="bg-[#181d2a] border border-[#2b3548] rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-[#FFD966] transition-colors max-w-[190px]"
+                title="Filter by training scenario"
+              >
+                <option value="ALL">All Scenarios</option>
+                {scenarioOptions.map((code) => (
+                  <option key={code} value={code}>
+                    {SCENARIO_LABELS[code] || code}
+                  </option>
+                ))}
+              </select>
+
               {/* Status Filter */}
               <div className="flex items-center space-x-1 bg-[#181d2a] border border-[#2b3548] rounded-md p-0.5 text-xs font-mono">
                 {[
                   { key: 'ALL', label: 'All Status' },
-                  { key: 'PASS', label: 'Passed ≥70%' },
-                  { key: 'FAIL', label: 'Warning <70%' },
+                  { key: 'PASS', label: 'Passed' },
+                  { key: 'FAIL', label: 'Failed' },
+                  { key: 'IN_PROGRESS', label: 'Live' },
                 ].map((s) => (
                   <button
                     key={s.key}
@@ -623,7 +735,9 @@ export default function App() {
                       statusFilter === s.key
                         ? s.key === 'FAIL'
                           ? 'bg-[#F87171] text-black font-bold'
-                          : 'bg-[#4ADE80] text-black font-bold'
+                          : s.key === 'IN_PROGRESS'
+                            ? 'bg-[#38BDF8] text-black font-bold'
+                            : 'bg-[#4ADE80] text-black font-bold'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -639,36 +753,67 @@ export default function App() {
             <table className="w-full text-left border-collapse font-mono text-xs">
               <thead>
                 <tr className="bg-[#0e111a] text-slate-400 uppercase tracking-wider border-b border-[#232b3d]">
-                  <th className="py-3 px-4 font-semibold">Trainee ID</th>
+                  <th className="py-3 px-4 font-semibold">Session ID</th>
+                  <th className="py-3 px-4 font-semibold">Trainee</th>
+                  <th className="py-3 px-4 font-semibold">Scenario</th>
                   <th className="py-3 px-4 font-semibold">Mode</th>
-                  <th className="py-3 px-4 font-semibold">Raw Score</th>
-                  <th className="py-3 px-4 font-semibold">Percentage</th>
+                  <th className="py-3 px-4 font-semibold">Score</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
-                  <th className="py-3 px-4 font-semibold">Device Model</th>
+                  <th className="py-3 px-4 font-semibold">Duration</th>
                   <th className="py-3 px-4 font-semibold">Timestamp</th>
+                  <th className="py-3 px-4 font-semibold text-right">Report</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1e2535]">
                 {filteredSessions.length > 0 ? (
                   filteredSessions.map((session) => {
-                    const isBelowThreshold = session.percentage < 70;
+                    const isBelowThreshold = !session.isPass;
+                    const isLive = session.status === 'in_progress';
+                    const isAbandoned = session.status === 'abandoned';
+                    const rowKey = session.sessionId || session._id;
 
                     return (
                       <tr
-                        key={session._id}
-                        className={`transition-colors ${
-                          isBelowThreshold
-                            ? 'bg-red-950/25 hover:bg-red-900/40 border-l-4 border-l-[#F87171]'
-                            : 'hover:bg-[#181d2a]/70 border-l-4 border-l-transparent'
+                        key={rowKey}
+                        onClick={() => setSelectedSession(session)}
+                        className={`cursor-pointer transition-colors ${
+                          isLive
+                            ? 'bg-cyan-950/20 hover:bg-cyan-900/30 border-l-4 border-l-[#38BDF8]'
+                            : isBelowThreshold
+                              ? 'bg-red-950/25 hover:bg-red-900/40 border-l-4 border-l-[#F87171]'
+                              : 'hover:bg-[#181d2a]/70 border-l-4 border-l-transparent'
                         }`}
+                        title="Open full session detail"
                       >
-                        {/* Trainee ID */}
-                        <td className="py-3.5 px-4 font-bold text-slate-100 flex items-center gap-2">
-                          <span className="w-7 h-7 rounded bg-[#1e2538] flex items-center justify-center text-slate-300 font-mono text-xs border border-[#2d3852]">
-                            {session.traineeId.slice(0, 2).toUpperCase()}
+                        {/* Session ID */}
+                        <td className="py-3.5 px-4">
+                          <span
+                            className="inline-block max-w-[190px] truncate font-mono text-[11px] text-[#38BDF8]"
+                            title={rowKey}
+                          >
+                            {rowKey}
                           </span>
-                          <span className={isBelowThreshold ? 'text-red-200' : 'text-slate-100'}>
-                            {session.traineeId}
+                          <div className="text-[10px] text-slate-500 truncate max-w-[190px]">
+                            {session.deviceModel || 'Unknown Hardware'}
+                          </div>
+                        </td>
+
+                        {/* Trainee ID */}
+                        <td className="py-3.5 px-4 font-bold text-slate-100">
+                          <div className="flex items-center gap-2">
+                            <span className="w-7 h-7 rounded bg-[#1e2538] flex items-center justify-center text-slate-300 font-mono text-xs border border-[#2d3852]">
+                              {(session.traineeId || 'NA').slice(0, 2).toUpperCase()}
+                            </span>
+                            <span className={isBelowThreshold && !isLive ? 'text-red-200' : 'text-slate-100'}>
+                              {session.traineeId || 'UNKNOWN'}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* Scenario */}
+                        <td className="py-3.5 px-4 text-slate-300">
+                          <span className="inline-block max-w-[180px] truncate" title={session.scenarioLabel}>
+                            {session.scenarioLabel}
                           </span>
                         </td>
 
@@ -690,26 +835,24 @@ export default function App() {
                           </span>
                         </td>
 
-                        {/* Raw Score */}
-                        <td className="py-3.5 px-4 text-slate-300">
-                          <span className="font-semibold text-white">{session.score}</span>
-                          <span className="text-slate-500 font-normal"> / {session.totalAnswered}</span>
-                        </td>
-
-                        {/* Percentage with progress bar */}
+                        {/* Score + percentage */}
                         <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
+                          <div className="text-slate-300">
+                            <span className="font-semibold text-white">{session.score}</span>
+                            <span className="text-slate-500 font-normal"> / {session.totalAnswered}</span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-1">
                             <span
-                              className={`font-bold text-sm ${
-                                isBelowThreshold ? 'text-[#F87171]' : 'text-[#4ADE80]'
+                              className={`font-bold text-[11px] ${
+                                isLive ? 'text-[#38BDF8]' : isBelowThreshold ? 'text-[#F87171]' : 'text-[#4ADE80]'
                               }`}
                             >
                               {session.percentage}%
                             </span>
-                            <div className="w-16 h-1.5 bg-[#181e2b] rounded-full overflow-hidden border border-[#263147]">
+                            <div className="w-14 h-1.5 bg-[#181e2b] rounded-full overflow-hidden border border-[#263147]">
                               <div
                                 className={`h-full rounded-full ${
-                                  isBelowThreshold ? 'bg-[#F87171]' : 'bg-[#4ADE80]'
+                                  isLive ? 'bg-[#38BDF8]' : isBelowThreshold ? 'bg-[#F87171]' : 'bg-[#4ADE80]'
                                 }`}
                                 style={{ width: `${Math.min(100, Math.max(0, session.percentage))}%` }}
                               />
@@ -717,33 +860,71 @@ export default function App() {
                           </div>
                         </td>
 
-                        {/* Status (Passed / Warning) */}
+                        {/* Status */}
                         <td className="py-3.5 px-4">
-                          {isBelowThreshold ? (
+                          {isLive ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950/50 text-[#38BDF8] border border-cyan-700/60">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8] animate-pulse" />
+                              IN PROGRESS
+                            </span>
+                          ) : isAbandoned ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800/70 text-slate-300 border border-slate-600/60">
+                              <AlertTriangle className="w-3 h-3" />
+                              ABANDONED
+                            </span>
+                          ) : isBelowThreshold ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-900/50 text-[#F87171] border border-red-700/60">
                               <AlertTriangle className="w-3 h-3" />
-                              NEEDS RETRAINING
+                              FAILED
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/60 text-[#4ADE80] border border-emerald-700/50">
                               <CheckCircle2 className="w-3 h-3" />
-                              SAFETY QUALIFIED
+                              PASSED
                             </span>
                           )}
+                          <div className="text-[10px] text-slate-500 mt-1 font-mono">
+                            pass ≥ {session.passMarkPct}%
+                          </div>
                         </td>
 
-                        {/* Device Model */}
-                        <td className="py-3.5 px-4 text-slate-300">
-                          <span className="inline-block max-w-[180px] truncate" title={session.deviceModel}>
-                            {session.deviceModel || 'Unknown Hardware'}
-                          </span>
+                        {/* Duration */}
+                        <td className="py-3.5 px-4 text-slate-300 whitespace-nowrap font-mono text-[11px]">
+                          {session.durationLabel}
                         </td>
 
-                        {/* Formatted Timestamp */}
+                        {/* Timestamp */}
                         <td className="py-3.5 px-4 text-slate-400 text-[11px] whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <Clock className="w-3 h-3 text-slate-500" />
-                            <span>{formatTimestamp(session.timestamp)}</span>
+                            <span>{formatTimestamp(session.timestamp || session.startedAt)}</span>
+                          </div>
+                        </td>
+
+                        {/* Report actions */}
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedSession(session);
+                              }}
+                              className="p-1.5 rounded border border-[#2b3548] bg-[#181d2a] text-slate-300 hover:text-[#38BDF8] hover:border-[#38BDF8]/60 transition-colors"
+                              title="View details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <a
+                              href={`${API_BASE_URL}/api/sessions/${encodeURIComponent(rowKey)}/report.pdf`}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="p-1.5 rounded border border-[#2b3548] bg-[#181d2a] text-slate-300 hover:text-[#FFD966] hover:border-[#FFD966]/60 transition-colors"
+                              title="Download PDF report"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                            </a>
                           </div>
                         </td>
                       </tr>
@@ -751,12 +932,18 @@ export default function App() {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <td colSpan={9} className="py-12 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center space-y-2">
                         <AlertTriangle className="w-8 h-8 text-[#FFD966]" />
-                        <p className="text-sm font-semibold text-slate-200">No training sessions matched filters</p>
+                        <p className="text-sm font-semibold text-slate-200">
+                          {sessions.length === 0
+                            ? 'No training sessions recorded yet'
+                            : 'No training sessions matched filters'}
+                        </p>
                         <p className="text-xs text-slate-500">
-                          Try adjusting the search query or reset the mode/status filters.
+                          {sessions.length === 0
+                            ? 'Sessions appear here as soon as a trainee completes a drill in the VR/AR app.'
+                            : 'Try adjusting the search query or reset the mode/scenario/status filters.'}
                         </p>
                       </div>
                     </td>
@@ -775,11 +962,11 @@ export default function App() {
             <div className="flex items-center gap-4 text-[11px]">
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-[#4ADE80]" />
-                Passing threshold: ≥70%
+                Pass mark applied per scenario
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-[#F87171]" />
-                Red highlight: &lt;70%
+                Red highlight: failed
               </span>
               <span>Updated: {lastUpdated.toLocaleTimeString()}</span>
             </div>
@@ -787,6 +974,14 @@ export default function App() {
         </div>
 
       </div>
+
+      {selectedSession && (
+        <SessionDetailModal
+          session={selectedSession}
+          apiBaseUrl={API_BASE_URL}
+          onClose={() => setSelectedSession(null)}
+        />
+      )}
 
       {/* Industrial Footer */}
       <footer className="mt-8 border-t border-[#1e2638] bg-[#0c0f16] py-4 text-center text-xs font-mono text-slate-500">

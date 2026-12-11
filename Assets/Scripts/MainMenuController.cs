@@ -235,6 +235,10 @@ public class MainMenuController : MonoBehaviour
     TextMeshProUGUI toastText, fadeLabel;
     RectTransform loadBar;
     GameObject loadTrack;
+
+    // Session splash card (shown for ~3.5 s before a training scene loads).
+    GameObject sessionCard;
+    TextMeshProUGUI sessionCardScenario, sessionCardId, sessionCardTrainee, sessionCardStatus, sessionCardCountdown;
     Button s1Button, s2Button;
     TextMeshProUGUI s1Badge, s2Badge;
     Image s1BadgeBg, s2BadgeBg;
@@ -292,6 +296,7 @@ public class MainMenuController : MonoBehaviour
 
         BuildArt();
         BuildConsole();
+        BackendSync.EnsureInstance();
         PushBackendString(new[] { "traineeId", "TraineeId", "operatorId", "OperatorId" }, activeTraineeId);
         RefreshTelemetry();
         StartCoroutine(IntroRoutine());
@@ -1108,6 +1113,7 @@ public class MainMenuController : MonoBehaviour
         PlayerPrefs.Save();
         urlField.SetTextWithoutNotify(url);
         PushBackendString(new[] { "backendUrl", "BackendUrl", "serverUrl", "ServerUrl", "baseUrl", "BaseUrl", "apiUrl", "ApiUrl" }, url);
+        BackendSync.EnsureInstance().TriggerManualSync();
         SetUrlStatus("Saved: " + url, ColEmeraldHi);
         ShowToast("SERVER SET: " + HostOf(url), 2.2f, ColEmerald);
     }
@@ -1322,6 +1328,67 @@ public class MainMenuController : MonoBehaviour
         loadBar.offsetMax = Vector2.zero;
         loadTrack = track.gameObject;
         loadTrack.SetActive(false);
+
+        // ---- Session splash card: prominently shows the recorded session id for ~3.5 s ----
+        Glass sg = MakeGlass("SessionCard", fade.transform, 30, ColGlassDeep, WithA(ColAmber, 0.55f), 0.55f, 2, true, false);
+        sessionCard = sg.rt.gameObject;
+        Fixed(sg.rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(880f, 460f));
+
+        TextMeshProUGUI sessionTag = Txt(sessionCard.transform, "TRAINING SESSION  //  RECORDING", FsMicro, ColAmberHi,
+                                         TextAlignmentOptions.Center, FontStyles.Bold, false, true);
+        sessionTag.characterSpacing = 4f;
+        Fixed(sessionTag.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(800f, 30f));
+
+        sessionCardScenario = Txt(sessionCard.transform, "", 32f, ColText, TextAlignmentOptions.Center,
+                                  FontStyles.Bold, true, true);
+        Fixed(sessionCardScenario.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -74f), new Vector2(800f, 74f));
+
+        Image sessionRule = NewImage("Rule", sessionCard.transform, FillSprite(3), WithA(ColAmber, 0.40f));
+        sessionRule.type = Image.Type.Sliced;
+        Fixed(sessionRule.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -160f), new Vector2(760f, 3f));
+
+        sessionCardTrainee = Txt(sessionCard.transform, "TRAINEE  -", FsBody, ColMuted, TextAlignmentOptions.Center,
+                                 FontStyles.Bold, true, true);
+        sessionCardTrainee.characterSpacing = 1.5f;
+        Fixed(sessionCardTrainee.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -180f), new Vector2(800f, 36f));
+
+        TextMeshProUGUI sidLabel = Txt(sessionCard.transform, "SESSION ID", FsNano, ColMuted, TextAlignmentOptions.Center,
+                                       FontStyles.Bold, false, true);
+        sidLabel.characterSpacing = 4f;
+        Fixed(sidLabel.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -236f), new Vector2(800f, 24f));
+
+        sessionCardId = Txt(sessionCard.transform, "", 40f, ColCyanHi, TextAlignmentOptions.Center,
+                            FontStyles.Bold, true, true);
+        sessionCardId.characterSpacing = 2.5f;
+        Fixed(sessionCardId.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -264f), new Vector2(820f, 72f));
+
+        sessionCardStatus = Txt(sessionCard.transform, "LIVE TELEMETRY  -  ALL DECISIONS ARE BEING LOGGED",
+                                FsMicro, ColEmeraldHi, TextAlignmentOptions.Center, FontStyles.Bold, false, true);
+        Fixed(sessionCardStatus.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -346f), new Vector2(820f, 28f));
+
+        sessionCardCountdown = Txt(sessionCard.transform, "", FsLabel, ColText, TextAlignmentOptions.Center,
+                                   FontStyles.Bold, false, true);
+        Fixed(sessionCardCountdown.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -390f), new Vector2(820f, 34f));
+
+        sessionCard.SetActive(false);
+    }
+
+    void ShowSessionCard(string sessionId, string scenarioTitle)
+    {
+        if (sessionCard == null) return;
+        string trainee = PlayerPrefs.GetString(TraineeIdPrefKey, DefaultTraineeId);
+        sessionCardScenario.text = string.IsNullOrEmpty(scenarioTitle) ? "TRAINING SESSION" : scenarioTitle;
+        sessionCardId.text = string.IsNullOrEmpty(sessionId) ? "LOCAL-SESSION" : sessionId;
+        sessionCardTrainee.text = "TRAINEE  " + (string.IsNullOrEmpty(trainee) ? DefaultTraineeId : trainee);
+        sessionCardCountdown.text = "TRAINING STARTS IN 4 s";
+        sessionCard.SetActive(true);
+        if (fadeLabel != null) fadeLabel.gameObject.SetActive(false);
+    }
+
+    void HideSessionCard()
+    {
+        if (sessionCard != null) sessionCard.SetActive(false);
+        if (fadeLabel != null) fadeLabel.gameObject.SetActive(true);
     }
 
     public void ShowToast(string message, float seconds = 2.2f)
@@ -1519,22 +1586,45 @@ public class MainMenuController : MonoBehaviour
         }
         // Every drill reads the same key, so make sure the latest ID is on disk first.
         CommitTraineeIdNow();
-        StartCoroutine(LoadRoutine(sceneName));
+
+        // Start the recorded session before the scene loads. The id is generated locally so
+        // this works even when the trainer backend is unreachable.
+        BackendSync sync = BackendSync.EnsureInstance();
+        string scenario = ScenarioForScene(sceneName);
+        string mode = sceneName == arSceneName ? "AR" : "VR";
+        string title = BackendSync.DefaultScenarioTitle(scenario);
+        string controlMode = sceneName == vrSceneName
+            ? (PlayerPrefs.GetInt(UseMarkerPrefKey, 0) == 1 ? "AR_MARKER" : "STANDARD")
+            : string.Empty;
+        sync.BeginSession(scenario, mode, title, controlMode, true);
+
+        StartCoroutine(LoadRoutine(sceneName, sync.ActiveSessionId, title));
     }
 
-    IEnumerator LoadRoutine(string sceneName)
+    string ScenarioForScene(string sceneName)
+    {
+        if (sceneName == arSceneName) return "AR_PPE_INSPECTION";
+        if (sceneName == blastingSceneName) return "S02_BLASTING";
+        if (sceneName == vrSceneName) return "S01_ROOF_GAS_SMOKE";
+        return "UNKNOWN";
+    }
+
+    IEnumerator LoadRoutine(string sceneName, string sessionId, string scenarioTitle)
     {
         loading = true;
         fadeGroup.blocksRaycasts = true;
-        fadeLabel.text = "LOADING";
+        fadeLabel.text = "";
         loadBar.anchorMax = new Vector2(0f, 1f);
         loadTrack.SetActive(true);
         yield return FadeGroup(fadeGroup, 1f, 0.25f);
+
+        ShowSessionCard(sessionId, scenarioTitle);
 
         AsyncOperation op = SceneManager.LoadSceneAsync(sceneName);
         if (op == null)
         {
             loading = false;
+            HideSessionCard();
             fadeLabel.text = "";
             loadTrack.SetActive(false);
             yield return FadeGroup(fadeGroup, 0f, 0.2f);
@@ -1542,6 +1632,29 @@ public class MainMenuController : MonoBehaviour
             ShowToast("Could not load '" + sceneName + "'.", 3f, ColCrimson);
             yield break;
         }
+
+        // Hold the scene until the session id has been on screen for 3.5 seconds. This also
+        // guarantees the trainee cannot miss the id while the scene is still streaming in.
+        op.allowSceneActivation = false;
+        const float splashSeconds = 3.5f;
+        float splashElapsed = 0f;
+
+        while (splashElapsed < splashSeconds || op.progress < 0.9f)
+        {
+            splashElapsed += Time.unscaledDeltaTime;
+            float remaining = Mathf.Max(0f, splashSeconds - splashElapsed);
+            if (sessionCardCountdown != null)
+                sessionCardCountdown.text = remaining > 0.05f
+                    ? "TRAINING STARTS IN " + Mathf.CeilToInt(remaining) + " s"
+                    : "INITIALISING TRAINING ENVIRONMENT...";
+            loadBar.anchorMax = new Vector2(Mathf.Clamp01(op.progress / 0.9f), 1f);
+            yield return null;
+        }
+
+        HideSessionCard();
+        fadeLabel.gameObject.SetActive(true);
+        fadeLabel.text = "LOADING";
+        op.allowSceneActivation = true;
         while (!op.isDone)
         {
             loadBar.anchorMax = new Vector2(Mathf.Clamp01(op.progress / 0.9f), 1f);

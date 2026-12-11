@@ -117,6 +117,7 @@ public class ImageTargetHandler : MonoBehaviour
     private string bannerKeyShown = "#";
     private float toastTimer, lastBackPress = -10f;
     private bool completionShown, sessionSaved;
+    private float sessionStartTime;
     private readonly List<RaycastResult> uiHits = new List<RaycastResult>();
 
     // Audio
@@ -130,6 +131,7 @@ public class ImageTargetHandler : MonoBehaviour
     {
         BuildDatabase();
         SetupProceduralAudio();
+        sessionStartTime = Time.time;
         if (resetSessionOnStart)
         {
             score = 0;
@@ -188,6 +190,9 @@ public class ImageTargetHandler : MonoBehaviour
 
         BuildScannerHUD();
         RefreshHudStats();
+
+        BackendSync sessionRecorder = BackendSync.EnsureInstance();
+        sessionRecorder.EnsureActiveSession("AR_PPE_INSPECTION", "AR", "PPE & Hazard Sign Inspection", string.Empty);
     }
 
     void Update()
@@ -411,6 +416,12 @@ public class ImageTargetHandler : MonoBehaviour
         lastAcquiredKey = key;
         PlayAudio(lockOnClip, reacquired ? 0.4f : 0.7f);
         if (!reacquired) TriggerVibration();
+
+        ItemData data;
+        string title = itemDatabase.TryGetValue(key, out data) ? data.title : key;
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent("AR_SCAN", "target_detected", title,
+                                          reacquired ? "Reference image re-acquired." : "Reference image acquired.");
     }
 
     // ------------------------------------------------------------------
@@ -632,6 +643,12 @@ public class ImageTargetHandler : MonoBehaviour
         ShowToast(isCorrect ? "Verified: " + data.title : "Review SOP: " + data.title, 2.5f);
         RefreshHudStats();
 
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent("AR_QUIZ", "quiz", data.title,
+                                          "Question: " + data.question + "  |  Answer: " +
+                                          (isCorrect ? "correct" : "incorrect"),
+                                          isCorrect ? "success" : "warning", isCorrect ? 1 : 0);
+
         if (itemsSeen.Count >= itemDatabase.Count && !completionShown) StartCoroutine(ShowCompletionAfter(2f));
     }
 
@@ -740,6 +757,10 @@ public class ImageTargetHandler : MonoBehaviour
         PreparePanel(s.go, data, key, true);
         spawned[key] = s;
         ShowToast("Detector calibrated", 2f);
+
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent("AR_INSPECTION", "calibration", "Multi-gas detector calibrated",
+                                          "Trainee tapped the hologram to calibrate the detector.", "success");
     }
 
     void HandleBackKey()
@@ -749,20 +770,74 @@ public class ImageTargetHandler : MonoBehaviour
 
         if (checklistPanel != null && checklistPanel.activeSelf) { checklistPanel.SetActive(false); return; }
         if (completionPanel != null && completionPanel.activeSelf) { completionPanel.SetActive(false); return; }
-        if (Time.time - lastBackPress < 2f) { GoToMenu(); return; }
+        if (Time.time - lastBackPress < 2f)
+        {
+            if (!sessionSaved && BackendSync.Instance != null)
+            {
+                sessionSaved = true;
+                BackendSync.Instance.AbandonSession("Exited the AR inspection before completing all items.",
+                                                     score, itemDatabase.Count, Time.time - sessionStartTime);
+            }
+            GoToMenu();
+            return;
+        }
         lastBackPress = Time.time;
         ShowToast("Press back again to return to the menu", 2f);
     }
 
     void GoToMenu()
     {
-        if (!sessionSaved)
-        {
-            sessionSaved = true;
-            if (BackendSync.Instance != null) BackendSync.Instance.SaveAndSyncScore(score, itemDatabase.Count);
-        }
+        SaveSessionIfNeeded();
         if (Application.CanStreamedLevelBeLoaded(mainMenuSceneName)) SceneManager.LoadScene(mainMenuSceneName);
         else Debug.LogError("Scene '" + mainMenuSceneName + "' is not in Build Profiles.");
+    }
+
+    void SaveSessionIfNeeded()
+    {
+        if (sessionSaved) return;
+        sessionSaved = true;
+
+        BackendSync sync = BackendSync.EnsureInstance();
+
+        BackendSync.SessionCompetency[] competencies = new BackendSync.SessionCompetency[itemOrder.Count];
+        for (int i = 0; i < itemOrder.Count; i++)
+        {
+            string key = itemOrder[i];
+            bool ok;
+            bool answered = results.TryGetValue(key, out ok);
+            competencies[i] = new BackendSync.SessionCompetency
+            {
+                code = "A" + (i + 1),
+                title = itemDatabase[key].title,
+                correct = answered && ok,
+                points = answered && ok ? 1 : 0,
+                maxPoints = 1,
+                note = answered ? (ok ? "Inspection item verified." : "Incorrect SOP answer.") : "Not inspected."
+            };
+        }
+
+        float pct = itemDatabase.Count > 0 ? (float)score / itemDatabase.Count : 0f;
+        bool passed = pct >= 0.8f;
+        string summary = passed
+            ? "All reference items inspected; PPE and hazard controls verified."
+            : "Inspection incomplete or incorrect on some items; review required.";
+
+        sync.EnsureActiveSession("AR_PPE_INSPECTION", "AR", "PPE & Hazard Sign Inspection", string.Empty);
+        sync.EndSession(score, itemDatabase.Count, Time.time - sessionStartTime, 0.8f, passed,
+                        competencies, summary, Mathf.Max(0, itemDatabase.Count - score));
+    }
+
+    void OpenSessionReport()
+    {
+        if (BackendSync.Instance == null) return;
+        string url = BackendSync.Instance.GetReportUrl();
+        if (string.IsNullOrEmpty(url))
+        {
+            ShowToast("No recorded session yet", 2.5f);
+            return;
+        }
+        Application.OpenURL(url);
+        ShowToast("Opening session report in browser", 2.5f);
     }
 
     // ------------------------------------------------------------------
@@ -854,18 +929,19 @@ public class ImageTargetHandler : MonoBehaviour
 
     void BuildCompletionPanel(Transform root, Vector2 C)
     {
-        Image bg = NewImage("CompletionPanel", root, C, new Vector2(0f, 20f), new Vector2(900f, 760f), new Color(0.05f, 0.09f, 0.08f, 0.97f), true);
+        Image bg = NewImage("CompletionPanel", root, C, new Vector2(0f, 20f), new Vector2(900f, 900f), new Color(0.05f, 0.09f, 0.08f, 0.97f), true);
         completionPanel = bg.gameObject;
         Transform t = completionPanel.transform;
 
-        NewText(t, "ALL EQUIPMENT VERIFIED", 46, new Color(0.4f, 0.95f, 0.55f), TextAlignmentOptions.Center, C, new Vector2(0f, 290f), new Vector2(840f, 80f));
-        completionScoreText = NewText(t, "SCORE", 80, Color.white, TextAlignmentOptions.Center, C, new Vector2(0f, 150f), new Vector2(840f, 120f));
-        completionMessageText = NewText(t, "", 34, new Color(0.85f, 0.85f, 0.85f), TextAlignmentOptions.Center, C, new Vector2(0f, -30f), new Vector2(820f, 230f));
+        NewText(t, "ALL EQUIPMENT VERIFIED", 46, new Color(0.4f, 0.95f, 0.55f), TextAlignmentOptions.Center, C, new Vector2(0f, 380f), new Vector2(840f, 80f));
+        completionScoreText = NewText(t, "SCORE", 80, Color.white, TextAlignmentOptions.Center, C, new Vector2(0f, 240f), new Vector2(840f, 120f));
+        completionMessageText = NewText(t, "", 34, new Color(0.85f, 0.85f, 0.85f), TextAlignmentOptions.Center, C, new Vector2(0f, 50f), new Vector2(820f, 230f));
         completionMessageText.enableAutoSizing = true;
         completionMessageText.fontSizeMin = 22f;
         completionMessageText.fontSizeMax = 34f;
-        NewButton(t, "BtnKeepScanning", C, new Vector2(0f, -190f), new Vector2(620f, 90f), "CONTINUE SCANNING", new Color(0.12f, 0.35f, 0.65f, 1f), () => completionPanel.SetActive(false));
-        NewButton(t, "BtnSaveMenu", C, new Vector2(0f, -300f), new Vector2(620f, 90f), "SAVE & RETURN TO MENU", new Color(0.2f, 0.5f, 0.28f, 1f), GoToMenu);
+        NewButton(t, "BtnKeepScanning", C, new Vector2(0f, -140f), new Vector2(620f, 90f), "CONTINUE SCANNING", new Color(0.12f, 0.35f, 0.65f, 1f), () => completionPanel.SetActive(false));
+        NewButton(t, "BtnReport", C, new Vector2(0f, -250f), new Vector2(620f, 90f), "DOWNLOAD PDF REPORT", new Color(0.18f, 0.28f, 0.55f, 1f), OpenSessionReport);
+        NewButton(t, "BtnSaveMenu", C, new Vector2(0f, -360f), new Vector2(620f, 90f), "SAVE & RETURN TO MENU", new Color(0.2f, 0.5f, 0.28f, 1f), GoToMenu);
         completionPanel.SetActive(false);
     }
 
@@ -887,6 +963,7 @@ public class ImageTargetHandler : MonoBehaviour
         string msg = pct >= 0.8f ? "<color=#4ADE80><b>EXCELLENT</b></color>\nYou are ready for the shift briefing." : "<color=#FACC15><b>NEEDS REVIEW</b></color>\nRe-scan the items you missed and read the explanations.";
         if (wrong.Length > 0) msg += "\n\n<color=#F87171>Review: " + wrong + "</color>";
         completionMessageText.text = msg;
+        SaveSessionIfNeeded();
         completionPanel.SetActive(true);
         PlayAudio(correctClip, 0.9f);
         TriggerVibration();

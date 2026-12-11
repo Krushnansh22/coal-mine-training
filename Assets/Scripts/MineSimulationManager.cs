@@ -461,6 +461,13 @@ public class MineSimulationManager : MonoBehaviour
         if (string.IsNullOrEmpty(traineeId)) traineeId = fallbackId;
         smokeMaze = GetComponent<SmokeMazeController>();
 
+        // Recorded session: reuse the id started by the dispatch menu, or start one if this
+        // scene was launched directly (editor / dev build).
+        BackendSync sessionRecorder = BackendSync.EnsureInstance();
+        sessionRecorder.traineeId = traineeId;
+        sessionRecorder.EnsureActiveSession(ScenarioCode, "VR", "Roof Fall, Toxic Gas & Smoke Maze",
+                                             arMarkerMode ? "AR_MARKER" : "STANDARD");
+
         comps = new[]
         {
             new Competency { code = "C1", title = "Acoustic Strata Sounding" },
@@ -2786,6 +2793,8 @@ public class MineSimulationManager : MonoBehaviour
     {
         phase = p;
         if (phaseText != null) phaseText.text = PhaseNames[(int)p];
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(PhaseNames[(int)p], "phase", "Phase entered: " + PhaseNames[(int)p]);
     }
 
     void SetObjective(string text)
@@ -3014,7 +3023,7 @@ public class MineSimulationManager : MonoBehaviour
                "DIRECTORATE GENERAL OF MINES SAFETY  -  EMERGENCY EVACUATION DRILL", 20f, UIMuted, TextAlignmentOptions.Left, FontStyles.Bold);
         UIText("Title", panel, tl, tl, new Vector2(40f, -64f), new Vector2(620f, 80f),
                "DGMS COMPETENCY ASSESSMENT CERTIFICATE", 34f, UIAmber, TextAlignmentOptions.Left, FontStyles.Bold);
-        dbMeta = UIText("Meta", panel, tl, tl, new Vector2(40f, -150f), new Vector2(620f, 30f), "", 21f, UIMuted, TextAlignmentOptions.Left);
+        dbMeta = UIText("Meta", panel, tl, tl, new Vector2(40f, -150f), new Vector2(620f, 64f), "", 21f, UIMuted, TextAlignmentOptions.Left);
 
         RectTransform stamp = UIRect("Stamp", panel, new Vector2(1f, 1f), mid, new Vector2(-160f, -94f), new Vector2(300f, 114f));
         stamp.localRotation = Quaternion.Euler(0f, 0f, 5f);
@@ -3065,6 +3074,12 @@ public class MineSimulationManager : MonoBehaviour
         dbSync.enableAutoSizing = true;
         dbSync.fontSizeMin = 16f;
         dbSync.fontSizeMax = 20f;
+
+        // The telemetry pill doubles as a one-tap PDF report link on the certificate.
+        Button reportBtn = dbSyncPill.gameObject.AddComponent<Button>();
+        reportBtn.targetGraphic = dbSyncPill.GetComponent<Image>();
+        reportBtn.transition = Selectable.Transition.None;
+        reportBtn.onClick.AddListener(OpenSessionReport);
 
         // Large, glove-friendly actions (>= 48 dp).
         Button retry = UIButton("RetryBtn", panel, new Vector2(0.5f, 1f), new Vector2(-235f, -880f), new Vector2(440f, 112f), "RETRY DRILL",
@@ -3305,7 +3320,13 @@ public class MineSimulationManager : MonoBehaviour
     {
         Keyboard kb = Keyboard.current;  // Android BACK is delivered as Escape by the Input System
         if (kb == null || !kb.escapeKey.wasPressedThisFrame) return;
-        if (Time.unscaledTime - lastBackPress < 2f) ReturnToMenu();
+        if (Time.unscaledTime - lastBackPress < 2f)
+        {
+            if (BackendSync.Instance != null && !debriefOpen)
+                BackendSync.Instance.AbandonSession("Exited via BACK before completing the drill.",
+                                                    CorrectDecisions(), TotalDecisions, elapsed);
+            ReturnToMenu();
+        }
         else
         {
             lastBackPress = Time.unscaledTime;
@@ -3529,6 +3550,12 @@ public class MineSimulationManager : MonoBehaviour
             : pendingExplainBad + "\n\n<color=#FCC721><b>Correct action:</b></color> " + pendingCorrectText;
         cardRefText.text = pendingRef;
 
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(PhaseNames[(int)phase], "decision", cardTitle.text,
+                                          correct ? pendingExplainOk : (timedOut ? "Time expired. " : "") + pendingExplainBad,
+                                          correct ? "success" : "warning",
+                                          correct ? Mathf.RoundToInt(PointsPerCheck) : 0);
+
         // Distinct pass / fail signature. PASS: rising triad + triple haptic pulse.
         // FAIL: low buzz + one long haptic. Nothing else in the drill sounds like these.
         if (correct)
@@ -3561,6 +3588,10 @@ public class MineSimulationManager : MonoBehaviour
         c.correct = correct;
         c.points = Mathf.Clamp(points, 0f, PointsPerCheck);
         c.note = note;
+
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(PhaseNames[(int)phase], "competency", c.title, note,
+                                          correct ? "success" : "warning", Mathf.RoundToInt(c.points));
     }
 
     // =====================================================================================
@@ -4551,7 +4582,10 @@ public class MineSimulationManager : MonoBehaviour
         float pct = SafetyPoints() / (PointsPerCheck * TotalDecisions);
         bool passed = survived && pct >= passPercent;
 
+        string activeSession = BackendSync.Instance != null ? BackendSync.Instance.ActiveSessionId : "";
         dbMeta.text = "TRAINEE ID  <b>" + traineeId + "</b>   |   SCENARIO 01  -  ROOF FALL, TOXIC GAS & SMOKE MAZE   |   " + System.DateTime.Now.ToString("dd MMM yyyy  HH:mm");
+        if (!string.IsNullOrEmpty(activeSession))
+            dbMeta.text += "\nSESSION  <b><color=#38BDF8>" + activeSession + "</color></b>";
         Color stampCol = passed ? UIGreen : UIRed;
         dbStamp.text = passed ? "PASS" : survived ? "FAIL\n<size=45%>RETRAINING REQUIRED</size>" : "FAIL\n<size=45%>FATALITY</size>";
         dbStamp.color = stampCol;
@@ -4585,7 +4619,7 @@ public class MineSimulationManager : MonoBehaviour
         dbOutcome.text = verdict + outcomeReason + "  Pass mark: " + Mathf.RoundToInt(passPercent * 100f) + "% safety score and a successful evacuation.";
 
         SyncResults();
-        dbSync.text = (lastSyncCloud ? "CLOUD SYNCED  -  " : "OFFLINE  -  ") + syncStatus;
+        dbSync.text = (lastSyncCloud ? "RECORDED  -  " : "OFFLINE  -  ") + syncStatus + "   |   TAP HERE FOR PDF REPORT";
         dbSync.color = lastSyncCloud ? UIGreen : UIAmber;
         if (dbSyncLed != null) dbSyncLed.color = lastSyncCloud ? UIGreen : UIAmber;
         PulseAlarm(stampCol, 0.25f, 0.7f);
@@ -4622,9 +4656,26 @@ public class MineSimulationManager : MonoBehaviour
         {
             if (BackendSync.Instance != null)
             {
-                BackendSync.Instance.SaveAndSyncScore(correct, TotalDecisions);
+                BackendSync.SessionCompetency[] competencyPayload = new BackendSync.SessionCompetency[TotalDecisions];
+                for (int i = 0; i < TotalDecisions; i++)
+                {
+                    competencyPayload[i] = new BackendSync.SessionCompetency
+                    {
+                        code = comps[i].code,
+                        title = comps[i].title,
+                        correct = comps[i].correct,
+                        points = comps[i].points,
+                        maxPoints = PointsPerCheck,
+                        note = comps[i].note
+                    };
+                }
+
+                bool passed = survived && (SafetyPoints() / (PointsPerCheck * TotalDecisions)) >= passPercent;
+                BackendSync.Instance.EndSession(correct, TotalDecisions, elapsed, passPercent, passed,
+                                                competencyPayload, outcomeReason, 0);
                 lastSyncCloud = true;
-                syncStatus = "[" + ScenarioCode + "] Results dispatched to the control room (BackendSync): " + correct + "/" + TotalDecisions + " decisions, " + pct + "% safety score.";
+                syncStatus = "[" + ScenarioCode + "] Session " + BackendSync.Instance.ActiveSessionId +
+                             " recorded: " + correct + "/" + TotalDecisions + " decisions, " + pct + "% safety score.";
             }
             else syncStatus = "Standalone mode: BackendSync not present - results saved on this device only.";
         }
@@ -4639,6 +4690,19 @@ public class MineSimulationManager : MonoBehaviour
     {
         SyncResults();
         ReturnToMenu();
+    }
+
+    void OpenSessionReport()
+    {
+        if (BackendSync.Instance == null) return;
+        string url = BackendSync.Instance.GetReportUrl();
+        if (string.IsNullOrEmpty(url))
+        {
+            ShowToast("No recorded session yet.", 2.5f);
+            return;
+        }
+        Application.OpenURL(url);
+        ShowToast("Opening session report in browser...", 2.5f);
     }
 
     void ReturnToMenu()
