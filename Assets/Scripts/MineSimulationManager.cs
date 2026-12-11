@@ -1910,6 +1910,17 @@ public class MineSimulationManager : MonoBehaviour
         CmvrCaveKit.Spawn("IntakeDriftShell", staticRoot, driftTunnel.Build(runtimeAssets, "IntakeDriftShell"), lib.Shell(),
                           Vector3.zero, Quaternion.identity, Vector3.one);
 
+        // Two entrance bays expose broken coal beds at cap-lamp height.
+        GameObject ribModel = Resources.Load<GameObject>("Geology/FracturedCoalRib");
+        MeshFilter ribFilter = ribModel != null ? ribModel.GetComponentInChildren<MeshFilter>() : null;
+        if (ribFilter != null)
+        {
+            CmvrCaveKit.Spawn("WestCoalExposure", staticRoot, ribFilter.sharedMesh, mCoal,
+                new Vector3(-2.37f, 0.02f, -7f), Quaternion.identity);
+            CmvrCaveKit.Spawn("EastCoalExposure", staticRoot, ribFilter.sharedMesh, new[] { mCoal },
+                new Vector3(2.36f, 0.02f, -4f), Quaternion.Euler(0f, 180f, 0f), new Vector3(1f, 1.32f, 1f));
+        }
+
         const float legH = 2.25f;
         float rise = RoofHeight - legH - 0.12f;
         Mesh arch = CmvrCaveKit.IBeamArch(runtimeAssets, 2.2f, legH, rise);
@@ -2053,8 +2064,29 @@ public class MineSimulationManager : MonoBehaviour
         Transform tub = new GameObject("MineCar").transform;
         tub.SetParent(staticRoot, false);
         Material tubMat = Lit(new Color(0.3f, 0.32f, 0.34f), texRust, 1f, 0.3f, 0.5f);
-        Box("TubBody", tub, new Vector3(0f, 0.75f, -4.6f), new Vector3(1.2f, 0.8f, 2.2f), tubMat);
-        Box("TubCoal", tub, new Vector3(0f, 1.12f, -4.6f), new Vector3(1.05f, 0.12f, 2.0f), mCoal);
+        Vector3 centre = new Vector3(0f, 0f, -4.6f);
+        Box("TubChassis", tub, centre + Vector3.up * 0.36f, new Vector3(0.86f, 0.18f, 2.12f), mDarkMetal);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Quaternion flare = Quaternion.Euler(0f, 0f, -side * 12f);
+            Box("HopperSide", tub, centre + new Vector3(side * 0.52f, 0.78f, 0f),
+                new Vector3(0.045f, 0.82f, 2.2f), tubMat, flare);
+            Box("RolledRim", tub, centre + new Vector3(side * 0.61f, 1.18f, 0f),
+                new Vector3(0.075f, 0.065f, 2.26f), mSteel);
+            for (int rib = -1; rib <= 1; rib++)
+                Box("PressedSteelRib", tub, centre + new Vector3(side * 0.55f, 0.78f, rib * 0.82f),
+                    new Vector3(0.04f, 0.77f, 0.055f), mSteel, flare);
+            // Stepped end plates follow the taper of the hopper sides.
+            Box("TubLowerEnd", tub, centre + new Vector3(0f, 0.59f, side * 1.08f),
+                new Vector3(0.94f, 0.42f, 0.05f), tubMat);
+            Box("TubUpperEnd", tub, centre + new Vector3(0f, 0.98f, side * 1.08f),
+                new Vector3(1.12f, 0.4f, 0.05f), tubMat);
+            Box("TubEndRim", tub, centre + new Vector3(0f, 1.18f, side * 1.08f),
+                new Vector3(1.24f, 0.065f, 0.075f), mSteel);
+        }
+        GameObject loadModel = Resources.Load<GameObject>("Geology/TubLoad");
+        CmvrCaveKit.Spawn("BrokenCoalLoad", tub, loadModel.GetComponentInChildren<MeshFilter>().sharedMesh,
+            mCoal, centre, Quaternion.identity);
         foreach (float x in new[] { -0.55f, 0.55f })
             foreach (float z in new[] { -5.3f, -3.9f })
                 Prim(PrimitiveType.Cylinder, "Wheel", tub, new Vector3(x, 0.28f, z), new Vector3(0.36f, 0.04f, 0.36f), mDarkMetal, Quaternion.Euler(0f, 0f, 90f));
