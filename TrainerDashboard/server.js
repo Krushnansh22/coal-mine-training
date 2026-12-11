@@ -2,6 +2,8 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 const { PassThrough } = require('stream');
 const { buildSessionReport } = require('./lib/pdfReport');
 
@@ -40,6 +42,30 @@ app.use((req, res, next) => {
   console.log(`[${timestamp}] ${req.method} ${req.originalUrl}${sid}`);
   next();
 });
+
+// Root landing route. Registered before the database middleware so it still
+// answers (and proves the function boots) even if MongoDB is unreachable.
+// When `public/index.html` exists (single-project deploy) the dashboard is served
+// here; Vercel usually serves it from the CDN first, this is the fallback.
+app.get('/', (req, res) => {
+  const indexFile = path.join(__dirname, 'public', 'index.html');
+  if (fs.existsSync(indexFile)) return res.sendFile(indexFile);
+
+  res.status(200).json({
+    service: 'CoalMineVR Backend',
+    status: 'ok',
+    database: ['disconnected', 'connected', 'connecting', 'disconnecting'][mongoose.connection.readyState] || 'unknown',
+    endpoints: {
+      health: '/health',
+      sessions: '/api/sessions',
+      startSession: '/api/sessions/start',
+      report: '/api/sessions/:sessionId/report.pdf'
+    }
+  });
+});
+
+// Local-only static assets (Vercel serves public/** from its CDN instead).
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // Ensure MongoDB is connected before any data route runs. /health stays open so
 // monitoring can still report a degraded database.
@@ -949,8 +975,15 @@ async function startServer() {
     });
   } catch (error) {
     console.error('❌ Failed to connect to MongoDB:', error.message);
-    console.error('Make sure MongoDB is running locally or check your MONGODB_URI in the .env file.');
-    process.exit(1);
+    if (process.env.VERCEL) {
+      // On Vercel, process.exit() kills the whole function and every route then
+      // returns an opaque 500 FUNCTION_INVOCATION_FAILED. Keep the process alive
+      // so /health reports "disconnected" and data routes return a clear 503.
+      console.error('Continuing without MongoDB. /health will report the degraded state.');
+    } else {
+      console.error('Make sure MongoDB is running locally or check your MONGODB_URI in the .env file.');
+      process.exit(1);
+    }
   }
 }
 
@@ -963,7 +996,7 @@ process.on('SIGINT', async () => {
 });
 
 // Local / Render / Railway: start listening directly.
-// Vercel: import the Express app from api/index.js instead of listening.
+// Vercel: detects this file as the Express app and invokes the exported app.
 if (require.main === module) {
   startServer();
 }
