@@ -228,6 +228,10 @@ public class BlastingSimulationManager : MonoBehaviour
         if (string.IsNullOrEmpty(traineeName)) traineeName = "OPERATOR";
         liveOhm = 0f;
 
+        BackendSync sessionRecorder = BackendSync.EnsureInstance();
+        sessionRecorder.traineeId = traineeId;
+        sessionRecorder.EnsureActiveSession(scenarioCode, "VR", "Controlled Blasting & Misfire Protocol", string.Empty);
+
         SetupCamera();
         EnsureEventSystem();
         gyro = UnityEngine.InputSystem.Gyroscope.current;
@@ -724,6 +728,8 @@ public class BlastingSimulationManager : MonoBehaviour
         phaseT.text = title;
         SetObjective(objective);
         UpdateBoard();
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(p.ToString(), "phase", title, objective);
     }
 
     void SetObjective(string text)
@@ -740,12 +746,18 @@ public class BlastingSimulationManager : MonoBehaviour
         PulseFlash(ColRed, 0.22f, 0.45f);
         Toast("PROCEDURE ERROR: " + msg, ColRed, 3.2f);
         UpdateBoard();
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(phase.ToString(), "violation", "Procedure error", msg, "warning");
     }
 
     void Grade(int i, bool ok)
     {
         ledger[i].tried = true;
         ledger[i].pts = ok ? 1 : 0;
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(phase.ToString(), "competency", ledger[i].label,
+                                          ok ? "Competency demonstrated." : "Competency not demonstrated.",
+                                          ok ? "success" : "warning", ok ? 1 : 0);
     }
 
     int Score() { int s = 0; foreach (Entry e in ledger) s += e.pts; return s; }
@@ -1238,10 +1250,30 @@ public class BlastingSimulationManager : MonoBehaviour
     void RequestExit()
     {
         if (certOpen) return;
-        if (Time.unscaledTime - lastBack < 2f) { LoadMenu(); return; }
+        if (Time.unscaledTime - lastBack < 2f)
+        {
+            if (BackendSync.Instance != null)
+                BackendSync.Instance.AbandonSession("Exited via MENU/BACK before completing the blasting drill.",
+                                                    Score(), ledger.Length, elapsed);
+            LoadMenu();
+            return;
+        }
         lastBack = Time.unscaledTime;
         Buzz(Haptic.Tick);
         Toast("Tap MENU or BACK again to return to Dispatch", ColYellow, 2f);
+    }
+
+    void OpenSessionReport()
+    {
+        if (BackendSync.Instance == null) return;
+        string url = BackendSync.Instance.GetReportUrl();
+        if (string.IsNullOrEmpty(url))
+        {
+            Toast("No recorded session yet.", ColYellow, 2.5f);
+            return;
+        }
+        Application.OpenURL(url);
+        Toast("Opening session report in browser...", ColYellow, 2.5f);
     }
 
     void LoadMenu()
@@ -1288,6 +1320,11 @@ public class BlastingSimulationManager : MonoBehaviour
         foreach (Button b in optBtn) b.gameObject.SetActive(false);
         cardResult.text = (ok ? "<color=#10B981><b>CORRECT</b></color>\n" : "<color=#EF4444><b>INCORRECT</b></color>\n") + cardQuiz.why;
         contBtn.gameObject.SetActive(true);
+
+        if (BackendSync.Instance != null)
+            BackendSync.Instance.LogEvent(phase.ToString(), "quiz", cardQuiz.tag,
+                                          cardQuiz.text + "  |  Answer: " + cardQuiz.opts[cardMap[slot]],
+                                          ok ? "success" : "warning", ok ? 1 : 0);
     }
 
     void CloseCard()
@@ -1336,7 +1373,7 @@ public class BlastingSimulationManager : MonoBehaviour
 
         bool cloud;
         string sync = SyncResult(sc, ledger.Length, pctInt, pass, out cloud);
-        certSync.text = (cloud ? "CLOUD SYNCED  -  " : "OFFLINE  -  ") + sync;
+        certSync.text = (cloud ? "RECORDED  -  " : "OFFLINE  -  ") + sync + "   |   TAP HERE FOR PDF REPORT";
         certSync.color = cloud ? ColGreen : ColYellow;
         certSyncLed.color = cloud ? ColGreen : ColYellow;
         certSyncPill.color = cloud ? new Color(0.18f, 0.835f, 0.451f, 0.12f) : new Color(0.988f, 0.78f, 0.129f, 0.12f);
@@ -1366,52 +1403,33 @@ public class BlastingSimulationManager : MonoBehaviour
         PlayerPrefs.Save();
         try
         {
-            System.Type t = System.Type.GetType("BackendSync");
-            if (t == null) return "Saved on this device. Backend not in this build.";
-            const System.Reflection.BindingFlags sf = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-            const System.Reflection.BindingFlags inf = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            object inst = null;
-            System.Reflection.PropertyInfo pi = t.GetProperty("Instance", sf);
-            if (pi != null) inst = pi.GetValue(null, null);
-            else { System.Reflection.FieldInfo fi = t.GetField("Instance", sf); if (fi != null) inst = fi.GetValue(null); }
-            if (inst == null) return "Saved on this device. Backend not ready.";
+            BackendSync sync = BackendSync.EnsureInstance();
+            if (sync == null) return "Saved on this device. Backend not ready.";
 
-            // Context first, so even the classic 2-argument call is attributed correctly.
-            SetStringMembers(t, inst, inf, new[] { "traineeId", "TraineeId", "operatorId", "OperatorId" }, traineeId);
-            SetStringMembers(t, inst, inf, new[] { "scenario", "Scenario", "scenarioId", "ScenarioId", "scenarioCode", "ScenarioCode", "mode", "Mode" }, scenarioCode);
-
-            // Prefer a scenario-aware overload when the backend offers one.
-            System.Reflection.MethodInfo m3a = null, m3b = null, m2 = null;
-            foreach (System.Reflection.MethodInfo m in t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            BackendSync.SessionCompetency[] competencies = new BackendSync.SessionCompetency[ledger.Length];
+            for (int i = 0; i < ledger.Length; i++)
             {
-                if (m.Name != "SaveAndSyncScore") continue;
-                System.Reflection.ParameterInfo[] ps = m.GetParameters();
-                if (ps.Length == 3 && ps[0].ParameterType == typeof(int) && ps[1].ParameterType == typeof(int) && ps[2].ParameterType == typeof(string)) m3a = m;
-                else if (ps.Length == 3 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(int) && ps[2].ParameterType == typeof(int)) m3b = m;
-                else if (ps.Length == 2 && ps[0].ParameterType == typeof(int) && ps[1].ParameterType == typeof(int)) m2 = m;
+                competencies[i] = new BackendSync.SessionCompetency
+                {
+                    code = "B" + (i + 1),
+                    title = ledger[i].label,
+                    correct = ledger[i].pts > 0,
+                    points = ledger[i].pts,
+                    maxPoints = 1,
+                    note = ledger[i].tried ? (ledger[i].pts > 0 ? "Demonstrated." : "Not demonstrated.") : "Not attempted."
+                };
             }
-            if (m3a != null) m3a.Invoke(inst, new object[] { sc, total, scenarioCode });
-            else if (m3b != null) m3b.Invoke(inst, new object[] { scenarioCode, sc, total });
-            else if (m2 != null) m2.Invoke(inst, new object[] { sc, total });
-            else return "Saved on this device. BackendSync has no SaveAndSyncScore.";
+
+            sync.EnsureActiveSession(scenarioCode, "VR", "Controlled Blasting & Misfire Protocol", string.Empty);
+            sync.EndSession(sc, total, elapsed, passPercent, pass, competencies,
+                            "Blasting drill complete with " + violations + " procedure error(s).", violations);
             cloud = true;
-            return "Result sent to the training record (" + scenarioCode + ", " + sc + "/" + total + ", " + pct + "%).";
+            return "Session " + sync.ActiveSessionId + " recorded (" + scenarioCode + ", " + sc + "/" + total + ", " + pct + "%).";
         }
         catch (System.Exception e)
         {
             System.Exception inner = e.InnerException;
             return "Saved on this device. Sync failed: " + (inner != null ? inner.Message : e.Message);
-        }
-    }
-
-    static void SetStringMembers(System.Type t, object inst, System.Reflection.BindingFlags bf, string[] names, string value)
-    {
-        foreach (string n in names)
-        {
-            System.Reflection.FieldInfo fi = t.GetField(n, bf);
-            if (fi != null && fi.FieldType == typeof(string) && !fi.IsInitOnly) { fi.SetValue(inst, value); continue; }
-            System.Reflection.PropertyInfo pi = t.GetProperty(n, bf);
-            if (pi != null && pi.PropertyType == typeof(string) && pi.CanWrite) pi.SetValue(inst, value, null);
         }
     }
 
@@ -1634,6 +1652,12 @@ public class BlastingSimulationManager : MonoBehaviour
         Fixed(certSyncLed.rectTransform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(18, 0), new Vector2(18, 18));
         certSync = Txt(certSyncPill.transform, "", 20, ColYellow, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
         Fill(certSync.rectTransform, 48, 4, 16, 4);
+
+        // One-tap PDF report link on the certificate's telemetry pill.
+        Button certReportBtn = certSyncPill.gameObject.AddComponent<Button>();
+        certReportBtn.targetGraphic = certSyncPill;
+        certReportBtn.transition = Selectable.Transition.None;
+        certReportBtn.onClick.AddListener(OpenSessionReport);
 
         Button retry = Btn("Retry", p, "RETRY DRILL", ColCyanBtn, 28, () => SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex));
         RectTransform rr = (RectTransform)retry.transform;
