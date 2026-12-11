@@ -111,12 +111,6 @@ function labelValue(doc, label, value, x, y, width) {
 function buildSessionReport(rawSession, stream) {
   const session = rawSession || {};
   const sessionId = clean(session.sessionId || session._id || 'UNKNOWN');
-  const percentage = Math.max(0, Math.min(100, num(session.percentage, 0)));
-  const passMark = num(session.passMark, 0.7);
-  const passed = typeof session.passed === 'boolean' ? session.passed : percentage >= passMark * 100;
-  const status = clean(session.status || 'completed').toUpperCase();
-  const accent = passed ? C.green : C.red;
-
   const doc = new PDFDocument({
     size: 'A4',
     margin: PAGE_MARGIN,
@@ -130,6 +124,73 @@ function buildSessionReport(rawSession, stream) {
   });
 
   doc.pipe(stream);
+
+  if (session.trainingSession) {
+    writeTrainingSummary(doc, session, sessionId);
+    for (const attempt of session.attempts || []) {
+      doc.addPage();
+      writeAttempt(doc, attempt);
+    }
+  } else {
+    writeAttempt(doc, session);
+  }
+
+  /* ---------------- Footer + page numbers ---------------- */
+  const range = doc.bufferedPageRange();
+  for (let i = range.start; i < range.start + range.count; i += 1) {
+    doc.switchToPage(i);
+    const footerY = doc.page.height - 62;
+    doc.strokeColor(C.border).lineWidth(0.6).moveTo(PAGE_MARGIN, footerY).lineTo(PAGE_MARGIN + CONTENT_WIDTH, footerY).stroke();
+    doc.fillColor(C.muted).font('Helvetica').fontSize(7).text(
+      'CoalMineVR  |  DGMS-aligned training practice record  |  This report is generated from session telemetry and is not a legal certificate.',
+      PAGE_MARGIN,
+      footerY + 6,
+      { width: CONTENT_WIDTH - 80, lineBreak: false }
+    );
+    doc.fillColor(C.muted).font('Courier').fontSize(7).text(`Page ${i + 1} / ${range.count}`, PAGE_MARGIN + CONTENT_WIDTH - 70, footerY + 6, {
+      width: 70,
+      align: 'right',
+      lineBreak: false
+    });
+  }
+
+  doc.end();
+  return doc;
+}
+
+function writeTrainingSummary(doc, session, sessionId) {
+  const attempts = session.attempts || [];
+  const completed = attempts.filter(attempt => attempt.status === 'completed');
+  doc.fillColor(C.obsidian).font('Helvetica-Bold').fontSize(22).text('Training session report');
+  doc.moveDown(0.6).font('Helvetica').fontSize(11);
+  doc.text(`Session ID: ${sessionId}`);
+  doc.text(`Employee ID: ${clean(session.traineeId) || 'Unknown'}`);
+  doc.text(`Started: ${fmtDate(session.startedAt)}`);
+  doc.text(`Ended: ${session.completedAt ? fmtDate(session.completedAt) : 'In progress'}`);
+  doc.text(`Duration: ${fmtDuration(session.durationSeconds)}`);
+  doc.text(`Runs: ${attempts.length} recorded, ${completed.length} completed`);
+  doc.text(`Score across completed runs: ${num(session.score)} / ${num(session.totalAnswered)}`);
+  doc.moveDown();
+  sectionTitle(doc, 'Scenario attempts');
+  if (!attempts.length) doc.text('No attempts recorded.');
+  attempts.forEach((attempt, index) => {
+    ensureSpace(doc, 50);
+    const outcome = attempt.status === 'completed' ? (attempt.passed ? 'PASS' : 'FAIL') : clean(attempt.status).replace('_', ' ');
+    doc.fillColor(C.obsidian).font('Helvetica-Bold').fontSize(10)
+      .text(`${index + 1}. ${clean(attempt.scenarioTitle || attempt.scenario, 100)} (${clean(attempt.mode)})`);
+    doc.font('Helvetica').text(`${outcome}  |  ${num(attempt.score)} / ${num(attempt.totalAnswered)}  |  ${fmtDuration(attempt.durationSeconds)}`);
+    doc.moveDown(0.5);
+  });
+}
+
+function writeAttempt(doc, session) {
+  const sessionId = clean(session.sessionId || session._id || 'UNKNOWN');
+  const percentage = Math.max(0, Math.min(100, num(session.percentage, 0)));
+  const passMark = num(session.passMark, 0.7);
+  const passed = typeof session.passed === 'boolean' ? session.passed : percentage >= passMark * 100;
+  const status = clean(session.status || 'completed').toUpperCase();
+  const outcome = status === 'COMPLETED' ? (passed ? 'PASS' : 'FAIL') : status.replace('_', ' ');
+  const accent = status !== 'COMPLETED' ? C.amber : passed ? C.green : C.red;
 
   /* ---------------- Header band ---------------- */
   doc.rect(0, 0, doc.page.width, HEADER_HEIGHT).fill(C.obsidian);
@@ -165,7 +226,7 @@ function buildSessionReport(rawSession, stream) {
   const badgeW = 112;
   const badgeX = PAGE_MARGIN + CONTENT_WIDTH - badgeW - 14;
   doc.roundedRect(badgeX, idY + 13, badgeW, 32, 4).fill(accent);
-  doc.fillColor(C.obsidian).font('Helvetica-Bold').fontSize(12).text(passed ? 'PASS' : 'FAIL', badgeX, idY + 23, {
+  doc.fillColor(C.obsidian).font('Helvetica-Bold').fontSize(12).text(outcome, badgeX, idY + 23, {
     width: badgeW,
     align: 'center',
     lineBreak: false
@@ -350,27 +411,6 @@ function buildSessionReport(rawSession, stream) {
     }
   }
 
-  /* ---------------- Footer + page numbers ---------------- */
-  const range = doc.bufferedPageRange();
-  for (let i = range.start; i < range.start + range.count; i += 1) {
-    doc.switchToPage(i);
-    const footerY = doc.page.height - 62;
-    doc.strokeColor(C.border).lineWidth(0.6).moveTo(PAGE_MARGIN, footerY).lineTo(PAGE_MARGIN + CONTENT_WIDTH, footerY).stroke();
-    doc.fillColor(C.muted).font('Helvetica').fontSize(7).text(
-      'CoalMineVR  |  DGMS-aligned training practice record  |  This report is generated from session telemetry and is not a legal certificate.',
-      PAGE_MARGIN,
-      footerY + 6,
-      { width: CONTENT_WIDTH - 80, lineBreak: false }
-    );
-    doc.fillColor(C.muted).font('Courier').fontSize(7).text(`Page ${i + 1} / ${range.count}`, PAGE_MARGIN + CONTENT_WIDTH - 70, footerY + 6, {
-      width: 70,
-      align: 'right',
-      lineBreak: false
-    });
-  }
-
-  doc.end();
-  return doc;
 }
 
 module.exports = { buildSessionReport };
