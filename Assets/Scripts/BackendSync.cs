@@ -22,10 +22,11 @@ using UnityEngine.SceneManagement;
 public class BackendSync : MonoBehaviour
 {
     public static BackendSync Instance;
+    public const string ProductionBackendUrl = "https://coal-mine-training.vercel.app";
 
     [Header("Backend Settings")]
     [Tooltip("Fallback URL if CMVR_BackendUrl is not set in the Main Menu Server Config.")]
-    public string backendUrl = "http://localhost:3000/api/sessions";
+    public string backendUrl = ProductionBackendUrl;
 
     [SerializeField] private int requestTimeoutSeconds = 8;
     [SerializeField] private int eventBatchSize = 8;
@@ -696,10 +697,29 @@ public class BackendSync : MonoBehaviour
     // ------------------------------------------------------------------
     //  URL / scenario helpers
     // ------------------------------------------------------------------
-    private string ResolveBaseUrl()
+    public static string GetConfiguredBackendUrl(string fallback)
     {
         string savedBase = PlayerPrefs.GetString(PrefBackendUrl, string.Empty).Trim();
-        string rawUrl = !string.IsNullOrEmpty(savedBase) ? savedBase : (backendUrl ?? string.Empty).Trim();
+        string rawUrl = !string.IsNullOrEmpty(savedBase) ? savedBase : (fallback ?? string.Empty).Trim();
+        // Older installations saved the development server as their default.
+        // Move those to production while retaining explicitly configured remote servers.
+        string candidate = rawUrl.IndexOf("://", StringComparison.Ordinal) >= 0 ? rawUrl : "http://" + rawUrl;
+        if (string.IsNullOrEmpty(rawUrl) ||
+            (Uri.TryCreate(candidate, UriKind.Absolute, out Uri uri) && uri.IsLoopback && uri.Port == 3000))
+        {
+            rawUrl = ProductionBackendUrl;
+            if (!string.IsNullOrEmpty(savedBase))
+            {
+                PlayerPrefs.SetString(PrefBackendUrl, rawUrl);
+                PlayerPrefs.Save();
+            }
+        }
+        return rawUrl;
+    }
+
+    private string ResolveBaseUrl()
+    {
+        string rawUrl = GetConfiguredBackendUrl(backendUrl);
 
         if (!rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
             !rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
