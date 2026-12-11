@@ -130,12 +130,14 @@ const sessionSchema = new mongoose.Schema(
       type: String,
       required: [true, 'mode is required'],
       enum: {
-        values: ['AR', 'VR'],
+        values: ['AR', 'VR', 'AR / VR'],
         message: 'Invalid mode: "{VALUE}". Mode must be either "AR" or "VR"'
       },
       uppercase: true,
       trim: true
     },
+    trainingSession: { type: Boolean, default: false },
+    trainingSessionId: { type: String, trim: true },
     scenario: {
       type: String,
       trim: true,
@@ -252,11 +254,12 @@ const sessionSchema = new mongoose.Schema(
 // `sparse` keeps older documents (created before session IDs existed) from breaking the index.
 sessionSchema.index({ sessionId: 1 }, { unique: true, sparse: true });
 sessionSchema.index({ timestamp: -1 });
+sessionSchema.index({ trainingSessionId: 1, startedAt: 1 });
 sessionSchema.index({ traineeId: 1, timestamp: -1 });
 sessionSchema.index({ scenario: 1, timestamp: -1 });
 sessionSchema.index({ status: 1, timestamp: -1 });
 
-const Session = mongoose.model('Session', sessionSchema);
+const Session = mongoose.model('Session', sessionSchema, 'sessions_test');
 
 // ==========================================
 // Helpers
@@ -434,6 +437,72 @@ app.get('/health', async (req, res) => {
   });
 });
 
+// The same offline payload can be delivered repeatedly. A late start does not
+// reopen a session, and a repeated end keeps the original completion time.
+app.post('/api/training-sessions', async (req, res) => {
+  const { sessionId, traineeId, startedAt, completedAt } = req.body || {};
+  const id = asString(sessionId, 120);
+  const trainee = asString(traineeId, 120);
+  const start = asDate(startedAt);
+  const end = asDate(completedAt);
+  if (!id.startsWith('CMVR-TRAINING-') || !trainee || !start ||
+      (completedAt && (!end || end < start))) {
+    return res.status(400).json({ success: false, error: 'Invalid training session' });
+  }
+
+  const identity = { sessionId: id, traineeId: trainee, trainingSession: true };
+  try {
+    await Session.updateOne(identity, {
+      $setOnInsert: {
+        ...identity, startedAt: start, timestamp: start, mode: 'AR / VR',
+        scenario: 'TRAINING', scenarioTitle: 'Training session', status: 'in_progress'
+      }
+    }, { upsert: true, runValidators: true });
+
+    if (end) {
+      await Session.updateOne({ ...identity, status: 'in_progress' }, {
+        $set: {
+          status: 'completed', completedAt: end, timestamp: end,
+          durationSeconds: (end - start) / 1000
+        }
+      }, { runValidators: true });
+    }
+    return res.json({ success: true, sessionId: id });
+  } catch (error) {
+    if (error.code === 11000) {
+      // Parallel replays may race to insert the same identity. Retry when the
+      // winning record belongs to this trainee; otherwise reject the collision.
+      const exists = await Session.exists(identity);
+      return res.status(exists ? 503 : 409).json({ success: false, error: 'Session ID already exists' });
+    }
+    console.error('Error saving training session:', error);
+    return res.status(500).json({ success: false, error: 'Failed to save training session' });
+  }
+});
+
+async function attachTrainingAttempts(rows, full = false) {
+  const ids = rows.filter(row => row.trainingSession).map(row => row.sessionId);
+  if (!ids.length) return rows;
+  let query = Session.find({ trainingSessionId: { $in: ids } }).sort({ startedAt: 1, sessionId: 1 });
+  if (!full) query = query.select('trainingSessionId sessionId scenario scenarioTitle mode status score totalAnswered percentage passed passMark durationSeconds startedAt');
+  const groups = new Map(ids.map(id => [id, []]));
+  for (const attempt of await query.lean()) groups.get(attempt.trainingSessionId).push(attempt);
+  return rows.map(row => {
+    if (!row.trainingSession) return row;
+    const attempts = groups.get(row.sessionId);
+    const completed = attempts.filter(attempt => attempt.status === 'completed');
+    const score = completed.reduce((sum, attempt) => sum + attempt.score, 0);
+    const totalAnswered = completed.reduce((sum, attempt) => sum + attempt.totalAnswered, 0);
+    const modes = new Set(attempts.map(attempt => attempt.mode));
+    return {
+      ...row, attempts, score, totalAnswered, percentage: computePercentage(score, totalAnswered),
+      mode: modes.size === 1 ? attempts[0].mode : 'AR / VR',
+      durationSeconds: row.status === 'in_progress'
+        ? Math.max(0, (Date.now() - new Date(row.startedAt)) / 1000) : row.durationSeconds
+    };
+  });
+}
+
 /**
  * POST /api/sessions/start
  * Creates (or reuses) an in-progress session. Idempotent by sessionId.
@@ -442,6 +511,7 @@ app.post('/api/sessions/start', async (req, res) => {
   try {
     const body = req.body || {};
     const sessionId = asString(body.sessionId, 120) || generateSessionId();
+    if (sessionId.startsWith('CMVR-TRAINING-')) return res.status(400).json({ success: false, error: 'Invalid drill ID' });
     const startedAt = asDate(body.startedAt || body.timestamp, new Date());
     const traineeId = asString(body.traineeId, 120);
     if (!traineeId) {
@@ -452,10 +522,17 @@ app.post('/api/sessions/start', async (req, res) => {
       });
     }
 
+    const trainingSessionId = asString(body.trainingSessionId, 120);
+    if (trainingSessionId && !await Session.exists({ sessionId: trainingSessionId, traineeId, trainingSession: true })) {
+      // Keep the offline queue intact while the parent start is replayed.
+      return res.status(503).json({ success: false, error: 'Training session not available yet' });
+    }
+
     const update = {
       $setOnInsert: {
         sessionId,
         traineeId,
+        ...(trainingSessionId ? { trainingSessionId } : {}),
         mode: normalizeMode(body.mode),
         scenario: asString(body.scenario, 120) || 'UNKNOWN',
         scenarioTitle: asString(body.scenarioTitle, 300),
@@ -517,8 +594,8 @@ app.post('/api/sessions/start', async (req, res) => {
 app.post('/api/sessions/:sessionId/events', async (req, res) => {
   try {
     const sessionId = asString(req.params.sessionId, 120);
-    if (!sessionId) {
-      return res.status(400).json({ success: false, error: 'sessionId is required' });
+    if (!sessionId || sessionId.startsWith('CMVR-TRAINING-')) {
+      return res.status(400).json({ success: false, error: 'Valid drill ID is required' });
     }
 
     const rawList = Array.isArray(req.body) ? req.body : req.body && req.body.events;
@@ -567,8 +644,8 @@ app.post('/api/sessions/:sessionId/events', async (req, res) => {
 app.post('/api/sessions/:sessionId/complete', async (req, res) => {
   try {
     const sessionId = asString(req.params.sessionId, 120);
-    if (!sessionId) {
-      return res.status(400).json({ success: false, error: 'sessionId is required' });
+    if (!sessionId || sessionId.startsWith('CMVR-TRAINING-')) {
+      return res.status(400).json({ success: false, error: 'Valid drill ID is required' });
     }
 
     const body = req.body || {};
@@ -649,8 +726,8 @@ app.post('/api/sessions/:sessionId/complete', async (req, res) => {
 app.post('/api/sessions/:sessionId/abandon', async (req, res) => {
   try {
     const sessionId = asString(req.params.sessionId, 120);
-    if (!sessionId) {
-      return res.status(400).json({ success: false, error: 'sessionId is required' });
+    if (!sessionId || sessionId.startsWith('CMVR-TRAINING-')) {
+      return res.status(400).json({ success: false, error: 'Valid drill ID is required' });
     }
 
     const body = req.body || {};
@@ -716,11 +793,16 @@ app.post('/api/sessions/:sessionId/abandon', async (req, res) => {
 app.get('/api/sessions', async (req, res) => {
   try {
     const { page, limit, skip } = parsePagination(req.query);
-    const query = {};
+    const query = { trainingSessionId: { $exists: false } };
 
     if (req.query.traineeId) query.traineeId = new RegExp(escapeRegex(req.query.traineeId), 'i');
-    if (req.query.mode) query.mode = String(req.query.mode).toUpperCase();
-    if (req.query.scenario) query.scenario = String(req.query.scenario);
+    const drillFilter = {};
+    if (req.query.mode) drillFilter.mode = String(req.query.mode).toUpperCase();
+    if (req.query.scenario) drillFilter.scenario = String(req.query.scenario);
+    if (Object.keys(drillFilter).length) {
+      const parentIds = await Session.distinct('trainingSessionId', drillFilter);
+      query.$and = [{ $or: [drillFilter, { sessionId: { $in: parentIds } }] }];
+    }
     if (req.query.status) query.status = String(req.query.status);
 
     if (req.query.from || req.query.to) {
@@ -758,7 +840,7 @@ app.get('/api/sessions', async (req, res) => {
       page,
       limit,
       pages: Math.max(1, Math.ceil(total / limit)),
-      data
+      data: await attachTrainingAttempts(data)
     });
   } catch (error) {
     console.error('Error fetching sessions:', error);
@@ -780,7 +862,8 @@ app.get('/api/sessions/:sessionId', async (req, res) => {
     if (!doc) {
       return res.status(404).json({ success: false, error: 'Session not found' });
     }
-    return res.status(200).json({ success: true, data: doc });
+    const [data] = await attachTrainingAttempts([doc.toObject()], true);
+    return res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error fetching session detail:', error);
     return res.status(500).json({
@@ -802,7 +885,7 @@ app.get('/api/sessions/:sessionId/report.pdf', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Session not found' });
     }
 
-    const session = doc.toObject ? doc.toObject() : doc;
+    const [session] = await attachTrainingAttempts([doc.toObject()], true);
     const safeName = String(session.sessionId || session._id || 'session').replace(/[^A-Za-z0-9._-]/g, '_');
 
     // Buffer the PDF before sending. Serverless platforms (Vercel) can truncate
@@ -849,7 +932,7 @@ app.get('/api/sessions/:sessionId/report.pdf', async (req, res) => {
  */
 app.get('/api/dashboard/results', async (req, res) => {
   try {
-    const sessions = await Session.find()
+    const sessions = await Session.find({ trainingSessionId: { $exists: false } })
       .select('-events -competencies')
       .sort({ timestamp: -1 })
       .limit(1000)
@@ -858,7 +941,7 @@ app.get('/api/dashboard/results', async (req, res) => {
     return res.status(200).json({
       success: true,
       count: sessions.length,
-      data: sessions
+      data: await attachTrainingAttempts(sessions)
     });
   } catch (error) {
     console.error('Error fetching dashboard results:', error);
@@ -887,6 +970,7 @@ app.post('/api/sessions', async (req, res) => {
     }
 
     const sessionId = asString(body.sessionId, 120) || generateSessionId('LEGACY');
+    if (sessionId.startsWith('CMVR-TRAINING-')) return res.status(400).json({ success: false, error: 'Invalid drill ID' });
     const completion = buildCompletionFields(body, { passMark: 0.7 });
     const when = asDate(body.timestamp, completion.completedAt);
 

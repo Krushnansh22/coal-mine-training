@@ -11,10 +11,8 @@ using UnityEngine.SceneManagement;
 /// <summary>
 /// Offline-first session recorder and telemetry client.
 ///
-/// Session lifecycle:
-///   Main menu  -> BeginSession(scenario, mode, title)
-///   Scenario   -> EnsureActiveSession(...) + LogEvent(...)
-///   Debrief    -> EndSession(score, total, duration, passMark, passed, competencies, ...)
+/// Training starts and ends from the main menu. Each drill opens its own
+/// attempt within that training session and records a result at debrief.
 ///
 /// Every request is written to a local queue before transmission, so start / event / complete
 /// payloads replay in order when the backend becomes reachable again.
@@ -58,6 +56,7 @@ public class BackendSync : MonoBehaviour
     public class SessionStartPayload
     {
         public string sessionId;
+        public string trainingSessionId;
         public string traineeId;
         public string mode;
         public string scenario;
@@ -135,12 +134,136 @@ public class BackendSync : MonoBehaviour
     private class ActiveSessionState
     {
         public string sessionId;
+        public string trainingSessionId;
         public string scenario;
         public string scenarioTitle;
         public string mode;
         public string controlMode;
         public string startedAt;
         public bool ended;
+    }
+
+    [Serializable]
+    public class TraineeProfile
+    {
+        public string id;
+        public string name;
+    }
+
+    [Serializable]
+    private class TraineeRoster
+    {
+        public List<TraineeProfile> profiles = new List<TraineeProfile>();
+    }
+
+    [Serializable]
+    private class TrainingSession
+    {
+        public string sessionId;
+        public string traineeId;
+        public string traineeName;
+        public string startedAt;
+        public string completedAt;
+        public int completedRuns;
+        public int abandonedRuns;
+    }
+
+    private const string TrainingPref = "CMVR_TrainingSession";
+    private const string RosterPref = "CMVR_TraineeRoster";
+    private TrainingSession training;
+    private string attemptTrainingId;
+
+    public bool HasTraining => training != null && string.IsNullOrEmpty(training.completedAt);
+    public bool NeedsTrainingResume { get; private set; }
+    public void ResumeTraining() { NeedsTrainingResume = false; }
+    public string TrainingId => training?.sessionId;
+    public string TrainingTrainee => training?.traineeName + " · " + training?.traineeId;
+    public TimeSpan TrainingElapsed
+    {
+        get
+        {
+            if (!HasTraining || !DateTime.TryParse(training.startedAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime start))
+                return TimeSpan.Zero;
+            return TimeSpan.FromSeconds(Math.Max(0, (DateTime.UtcNow - start).TotalSeconds));
+        }
+    }
+
+    public int CompletedRuns => training?.completedRuns ?? 0;
+    public int AbandonedRuns => training?.abandonedRuns ?? 0;
+
+    public static List<TraineeProfile> GetTrainees()
+    {
+        return (JsonUtility.FromJson<TraineeRoster>(PlayerPrefs.GetString(RosterPref, "{}"))
+                ?? new TraineeRoster()).profiles ?? new List<TraineeProfile>();
+    }
+
+    public void StartTraining(TraineeProfile profile)
+    {
+        if (HasTraining) return;
+        if (HasActiveSession) AbandonSession("A new training session replaced an unfinished drill.");
+
+        List<TraineeProfile> profiles = GetTrainees();
+        if (!profiles.Exists(item => item.id == profile.id))
+        {
+            profiles.Add(profile);
+            PlayerPrefs.SetString(RosterPref, JsonUtility.ToJson(new TraineeRoster { profiles = profiles }));
+        }
+
+        training = new TrainingSession
+        {
+            sessionId = "CMVR-TRAINING-" + Guid.NewGuid().ToString("N"),
+            traineeId = profile.id,
+            traineeName = profile.name,
+            startedAt = IsoNow()
+        };
+        PlayerPrefs.SetString(PrefTraineeId, profile.id);
+        PersistTraining();
+        QueueTraining();
+    }
+
+    public void FinishTraining()
+    {
+        if (!HasTraining) return;
+        if (HasActiveSession && attemptTrainingId == TrainingId)
+            AbandonSession("Training ended with an unfinished drill.");
+        NeedsTrainingResume = false;
+        training.completedAt = IsoNow();
+        PersistTraining();
+        QueueTraining();
+    }
+
+    private void PersistTraining()
+    {
+        PlayerPrefs.SetString(TrainingPref, JsonUtility.ToJson(training));
+        PlayerPrefs.Save();
+    }
+
+    private void QueueTraining()
+    {
+        // Only the employee ID is sent to the dashboard API. The name stays on the device.
+        var payload = new TrainingSession
+        {
+            sessionId = training.sessionId,
+            traineeId = training.traineeId,
+            startedAt = training.startedAt,
+            completedAt = training.completedAt
+        };
+        Enqueue("POST", "/api/training-sessions", JsonUtility.ToJson(payload));
+    }
+
+    private void RecordRunResult(bool completed)
+    {
+        if (!HasTraining || attemptTrainingId != TrainingId) return;
+        if (completed) training.completedRuns++;
+        else training.abandonedRuns++;
+        PersistTraining();
+    }
+
+    private string CurrentTraineeId()
+    {
+        return HasTraining ? training.traineeId :
+            PlayerPrefs.GetString(PrefTraineeId, string.IsNullOrEmpty(traineeId) ? "EMP-1042" : traineeId);
     }
 
     // ------------------------------------------------------------------
@@ -176,7 +299,13 @@ public class BackendSync : MonoBehaviour
             auditFilePath = Path.Combine(Application.persistentDataPath, "session_audit.jsonl");
 
             LoadQueueFile();
+            training = JsonUtility.FromJson<TrainingSession>(PlayerPrefs.GetString(TrainingPref, "{}"));
+            if (string.IsNullOrEmpty(training?.sessionId)) training = null;
+            NeedsTrainingResume = HasTraining;
             RestoreActiveSession();
+            if (training != null) QueueTraining();
+            if (HasTraining && HasActiveSession && attemptTrainingId == TrainingId)
+                AbandonSession("The app closed before this drill finished.");
             StartCoroutine(FlushQueue());
         }
         else
@@ -246,6 +375,7 @@ public class BackendSync : MonoBehaviour
         }
 
         ActiveSessionId = GenerateSessionId(scenario);
+        attemptTrainingId = HasTraining ? TrainingId : null;
         ActiveScenario = scenario;
         ActiveScenarioTitle = scenarioTitle;
         ActiveMode = mode;
@@ -257,13 +387,11 @@ public class BackendSync : MonoBehaviour
 
         PersistActiveSession();
 
-        string id = PlayerPrefs.GetString(PrefTraineeId, string.Empty).Trim();
-        if (string.IsNullOrEmpty(id)) id = string.IsNullOrEmpty(traineeId) ? "EMP-1042" : traineeId;
-
         SessionStartPayload start = new SessionStartPayload
         {
             sessionId = ActiveSessionId,
-            traineeId = id,
+            trainingSessionId = attemptTrainingId,
+            traineeId = CurrentTraineeId(),
             mode = ActiveMode,
             scenario = ActiveScenario,
             scenarioTitle = ActiveScenarioTitle,
@@ -342,7 +470,7 @@ public class BackendSync : MonoBehaviour
         SessionCompletePayload payload = new SessionCompletePayload
         {
             sessionId = ActiveSessionId,
-            traineeId = PlayerPrefs.GetString(PrefTraineeId, string.IsNullOrEmpty(traineeId) ? "EMP-1042" : traineeId),
+            traineeId = CurrentTraineeId(),
             mode = ActiveMode,
             scenario = ActiveScenario,
             scenarioTitle = ActiveScenarioTitle,
@@ -368,6 +496,7 @@ public class BackendSync : MonoBehaviour
         LastCompletedSessionId = ActiveSessionId;
         sessionEnded = true;
         PersistActiveSession();
+        RecordRunResult(true);
 
         Debug.Log($"[BackendSync] Session completed: {ActiveSessionId} | {score}/{total} | {(passed ? "PASS" : "FAIL")}");
         return ActiveSessionId;
@@ -385,7 +514,7 @@ public class BackendSync : MonoBehaviour
         SessionCompletePayload payload = new SessionCompletePayload
         {
             sessionId = ActiveSessionId,
-            traineeId = PlayerPrefs.GetString(PrefTraineeId, string.IsNullOrEmpty(traineeId) ? "EMP-1042" : traineeId),
+            traineeId = CurrentTraineeId(),
             mode = ActiveMode,
             scenario = ActiveScenario,
             scenarioTitle = ActiveScenarioTitle,
@@ -408,6 +537,7 @@ public class BackendSync : MonoBehaviour
 
         sessionEnded = true;
         PersistActiveSession();
+        RecordRunResult(false);
         Debug.Log($"[BackendSync] Session abandoned: {ActiveSessionId} | {reason}");
     }
 
@@ -579,7 +709,9 @@ public class BackendSync : MonoBehaviour
                 {
                     sentIndices.Add(i);
                 }
-                else if (request.responseCode >= 400 && request.responseCode < 500)
+                else if (request.responseCode >= 400 && request.responseCode < 500 &&
+                    request.responseCode != 429 &&
+                    !(request.responseCode == 404 && entry.path == "/api/training-sessions"))
                 {
                     // The server rejected this payload (validation/route error). Replaying cannot
                     // fix it, so drop it and keep the rest of the queue moving.
@@ -629,6 +761,7 @@ public class BackendSync : MonoBehaviour
         ActiveSessionState state = new ActiveSessionState
         {
             sessionId = ActiveSessionId,
+            trainingSessionId = attemptTrainingId,
             scenario = ActiveScenario,
             scenarioTitle = ActiveScenarioTitle,
             mode = ActiveMode,
@@ -650,6 +783,7 @@ public class BackendSync : MonoBehaviour
             ActiveSessionState state = JsonUtility.FromJson<ActiveSessionState>(raw);
             if (state == null || string.IsNullOrEmpty(state.sessionId)) return;
             ActiveSessionId = state.sessionId;
+            attemptTrainingId = state.trainingSessionId;
             ActiveScenario = state.scenario;
             ActiveScenarioTitle = state.scenarioTitle;
             ActiveMode = state.mode;
@@ -791,7 +925,7 @@ public class BackendSync : MonoBehaviour
         }
 
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        string rand = UnityEngine.Random.Range(0x1000, 0xFFFF).ToString("X4");
+        string rand = Guid.NewGuid().ToString("N");
         return "CMVR-" + prefix + "-" + stamp + "-" + rand;
     }
 

@@ -23,7 +23,7 @@
 //   - Palette: amber #F59E0B -> #FBBF24 (AR), cyan #0EA5E9 -> #38BDF8 (VR),
 //     emerald #10B981 (live / ready status).
 //   - Header COALMINE VR + subtitle + institution, then a telemetry pill
-//     bar: editable Trainee ID pill (pencil icon, amber focus rim), live
+//     bar: start/end training button, live
 //     status pill (pulsing emerald LED + HH:mm clock, refreshed once a
 //     second) and a compact SERVER button.
 //   - Two hero module cards with procedural SDF icon badges, category
@@ -36,9 +36,8 @@
 //  KEPT BEHAVIOUR
 //   - Per-dialog ModalState (own coroutine + isOpen), so closing one
 //     dialog never cancels another.
-//   - Trainee ID: PlayerPrefs "CMVR_TraineeId" (default EMP-1042),
-//     sanitised to A-Z 0-9 - _ . (max 16), saved on every edit and
-//     committed before any scene load.
+//   - Starting training selects a saved trainee or creates a profile on this device.
+//     The selected ID remains fixed until the training session ends.
 //   - SERVER CONFIG: PlayerPrefs "CMVR_BackendUrl"
 //     (default https://coal-mine-training.vercel.app), SAVE / RESET DEFAULT / OPEN DASHBOARD / CLOSE.
 //   - Scenario 01 deployment: standard joystick / gyro or AR floor marker,
@@ -69,8 +68,8 @@ public class MainMenuController : MonoBehaviour
     [Tooltip("Display title. Scenes that still carry the old default \"MINE DISPATCH CONSOLE\" show the new title.")]
     public string consoleTitle = "COALMINE VR";
     public string consoleSubtitle = "UNDERGROUND SAFETY & EMERGENCY SIMULATOR";
-    public string institution = "UNDERGROUND SAFETY TRAINING";
-    [Tooltip("Default Trainee / Operator ID. The live value is edited in the Trainee ID pill and stored in PlayerPrefs CMVR_TraineeId.")]
+    public string institution = "VIT PUNE  -  CSE AI&ML";
+    [Tooltip("Fallback trainee ID used before a training profile is selected.")]
     public string operatorId = "EMP-1042";
     [Tooltip("Status word in the telemetry pill, shown as '<status> - ATLAS SYNC' while the device has a network.")]
     public string systemStatus = "ONLINE";
@@ -242,9 +241,14 @@ public class MainMenuController : MonoBehaviour
     TextMeshProUGUI s1Badge, s2Badge;
     Image s1BadgeBg, s2BadgeBg;
     GameObject lastUsedStandard, lastUsedMarker;
-    TMP_InputField traineeField, urlField;
-    Image traineeRim, traineeIcon, urlRim;
-    TextMeshProUGUI traineeCaption, urlStatus;
+    TMP_InputField urlField, traineeSearch, newTraineeName, newTraineeId;
+    Image urlRim;
+    TextMeshProUGUI urlStatus, trainingButtonLabel, rosterMatch, trainingSummary;
+    ModalState traineeModal, addTraineeModal, finishTrainingModal, resumeTrainingModal;
+    GameObject trainingModules;
+    BackendSync.TraineeProfile selectedTrainee;
+    Button selectTraineeButton;
+    int rosterIndex;
     readonly List<CanvasGroup> introGroups = new List<CanvasGroup>();
     readonly List<PressFx> pressFx = new List<PressFx>();
     readonly List<RawImage> sheens = new List<RawImage>();
@@ -257,7 +261,7 @@ public class MainMenuController : MonoBehaviour
     readonly Dictionary<int, Sprite> specSprites = new Dictionary<int, Sprite>();
     Texture2D bgTex, dustTex, contourTex, frostTex, sheenTex;
     Sprite shadowSprite, glowSprite, circleSprite, ringSprite, squircleSprite, squircleRimSprite;
-    Sprite iconAR, iconVR, iconPencil, iconGear, iconArrow, iconCheck, iconBlast, iconJoystick, iconMarker;
+    Sprite iconAR, iconVR, iconGear, iconArrow, iconCheck, iconBlast, iconJoystick, iconMarker;
 
     Coroutine toastCo;
     Rect lastSafe;
@@ -296,6 +300,8 @@ public class MainMenuController : MonoBehaviour
         BuildConsole();
         BackendSync.EnsureInstance();
         PushBackendString(new[] { "traineeId", "TraineeId", "operatorId", "OperatorId" }, activeTraineeId);
+        RefreshTrainingHome();
+        if (BackendSync.EnsureInstance().NeedsTrainingResume) OpenModalState(resumeTrainingModal);
         RefreshTelemetry();
         StartCoroutine(IntroRoutine());
     }
@@ -343,6 +349,7 @@ public class MainMenuController : MonoBehaviour
         {
             lastClockTick = t;
             RefreshTelemetry();
+            RefreshTrainingLabel();
         }
 
         UpdatePressFx(Time.unscaledDeltaTime);
@@ -448,6 +455,7 @@ public class MainMenuController : MonoBehaviour
         BuildScenarioModal(rootRT);
         BuildModeModal(rootRT);
         BuildConfigModal(rootRT);
+        BuildTrainingDialogs(rootRT);
         BuildToast(rootRT);
         BuildFadeOverlay(rootRT);
 
@@ -563,44 +571,177 @@ public class MainMenuController : MonoBehaviour
 
     void BuildTraineePill(Transform parent)
     {
-        traineeField = MakeInputField(parent, "TraineeIdPill", activeTraineeId, "ENTER ID", 30f, 55,
-                                      new Vector4(32f, 10f, 86f, 42f), out traineeRim);
-        RectTransform frt = (RectTransform)traineeField.transform;
-        LayoutElement le = frt.gameObject.AddComponent<LayoutElement>();
-        le.minWidth = 290f;
-        le.preferredWidth = 360f;
-        le.flexibleWidth = 1.25f;
-        le.layoutPriority = 2;
-
-        traineeField.characterLimit = 16;
-        traineeField.contentType = TMP_InputField.ContentType.Custom;
-        traineeField.lineType = TMP_InputField.LineType.SingleLine;
-        traineeField.inputType = TMP_InputField.InputType.Standard;
-        traineeField.keyboardType = TouchScreenKeyboardType.ASCIICapable;
-        traineeField.characterValidation = TMP_InputField.CharacterValidation.None;
-        traineeField.onValidateInput = ValidateIdChar;
-        traineeField.onValueChanged.AddListener(OnTraineeIdChanged);
-        traineeField.onEndEdit.AddListener(OnTraineeIdCommitted);
-        traineeField.onSelect.AddListener(_ => SetTraineeFocus(true));
-        traineeField.onDeselect.AddListener(_ => SetTraineeFocus(false));
-
-        traineeCaption = Txt(frt, "TRAINEE ID", FsNano, WithA(ColAmberHi, 0.85f),
-                             TextAlignmentOptions.MidlineLeft, FontStyles.Bold, false, true);
-        traineeCaption.characterSpacing = 3f;
-        TopStrip(traineeCaption.rectTransform, 32f, 86f, 18f, 22f);
-
-        Image well = NewImage("EditWell", frt, circleSprite, new Color(1f, 1f, 1f, 0.06f));
-        Fixed(well.rectTransform, new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-52f, 0f), new Vector2(62f, 62f));
-        traineeIcon = NewImage("EditIcon", frt, iconPencil, ColMuted);
-        traineeIcon.preserveAspect = true;
-        Fixed(traineeIcon.rectTransform, new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-52f, 0f), new Vector2(30f, 30f));
+        Button button = GhostButton(parent, "TrainingSession", "START TRAINING", ColAmberHi, OpenTrainingAction, 24f);
+        trainingButtonLabel = button.GetComponentInChildren<TextMeshProUGUI>();
+        LayoutElement layout = button.GetComponent<LayoutElement>();
+        layout.minWidth = 290f;
+        layout.preferredWidth = 360f;
+        layout.flexibleWidth = 1.25f;
     }
 
-    void SetTraineeFocus(bool on)
+    void OpenTrainingAction()
     {
-        if (traineeRim != null) traineeRim.color = on ? WithA(ColAmberHi, 0.95f) : ColRimInput;
-        if (traineeIcon != null) traineeIcon.color = on ? ColAmberHi : ColMuted;
-        if (traineeCaption != null) traineeCaption.color = on ? ColAmberHi : WithA(ColAmberHi, 0.85f);
+        if (loading) return;
+        BackendSync sync = BackendSync.EnsureInstance();
+        if (sync.HasTraining)
+        {
+            trainingSummary.text = sync.TrainingTrainee + "\n" + sync.TrainingId + "\n" +
+                sync.CompletedRuns + " completed · " + sync.AbandonedRuns + " ended early";
+            finishTrainingModal.root.transform.SetAsLastSibling();
+            OpenModalState(finishTrainingModal);
+            return;
+        }
+        traineeSearch.SetTextWithoutNotify("");
+        rosterIndex = 0;
+        RefreshTraineeMatch();
+        OpenModalState(traineeModal);
+    }
+
+    void RefreshTrainingHome()
+    {
+        BackendSync sync = BackendSync.EnsureInstance();
+        trainingModules.SetActive(sync.HasTraining && !sync.NeedsTrainingResume);
+        trainingButtonLabel.text = sync.HasTraining ? "END SESSION" : "START TRAINING";
+        trainingSummary.text = sync.HasTraining ? sync.TrainingTrainee + "\n" + sync.TrainingId : "";
+        RefreshTrainingLabel();
+    }
+
+    void RefreshTrainingLabel()
+    {
+        BackendSync sync = BackendSync.EnsureInstance();
+        if (!sync.HasTraining) return;
+        System.TimeSpan elapsed = sync.TrainingElapsed;
+        trainingHomeLabel.text = sync.TrainingTrainee + "   /   " + sync.CompletedRuns + " completed   /   " +
+            (int)elapsed.TotalMinutes + "m " + elapsed.Seconds.ToString("D2") + "s\n" + sync.TrainingId;
+    }
+
+    TextMeshProUGUI trainingHomeLabel;
+
+    void BuildTrainingDialogs(Transform parent)
+    {
+        traineeModal = NewModal("SelectTrainee", parent, 430f, () => CloseModalState(traineeModal),
+            ColCyan, ColCyanHi, iconCheck, "START TRAINING", "SELECT TRAINEE", "Search saved trainees by name or employee ID.");
+        RectTransform panel = traineeModal.panel;
+        traineeSearch = TrainingInput(panel, "TraineeSearch", "Name or employee ID", 230f);
+        traineeSearch.onValueChanged.AddListener(_ => { rosterIndex = 0; RefreshTraineeMatch(); });
+        rosterMatch = Txt(panel, "", FsBody, ColText, TextAlignmentOptions.Center, FontStyles.Normal, false, false);
+        rosterMatch.richText = false;
+        TopStrip(rosterMatch.rectTransform, 36f, 36f, 360f, 60f);
+        TrainingButton(panel, "NextTrainee", "NEXT MATCH", 424f, () => { rosterIndex++; RefreshTraineeMatch(); });
+        selectTraineeButton = TrainingButton(panel, "UseTrainee", "START SESSION", 548f, () => ConfirmTrainee(selectedTrainee));
+        TrainingButton(panel, "AddTrainee", "ADD TRAINEE", 672f, () =>
+        {
+            newTraineeName.SetTextWithoutNotify("");
+            newTraineeId.SetTextWithoutNotify("");
+            CloseModalState(traineeModal);
+            OpenModalState(addTraineeModal);
+        });
+        traineeModal.root.SetActive(false);
+
+        addTraineeModal = NewModal("AddTrainee", parent, 425f, BackToRoster,
+            ColCyan, ColCyanHi, iconCheck, "START TRAINING", "ADD TRAINEE", "Saved profiles can be reused on this device.");
+        panel = addTraineeModal.panel;
+        newTraineeName = TrainingInput(panel, "FullName", "Full name", 230f);
+        newTraineeId = TrainingInput(panel, "EmployeeId", "Employee ID", 360f);
+        newTraineeId.characterLimit = 16;
+        newTraineeId.onValidateInput = ValidateIdChar;
+        TrainingButton(panel, "SaveTrainee", "SAVE & START SESSION", 500f, SaveNewTrainee);
+        TrainingButton(panel, "BackToRoster", "BACK", 624f, BackToRoster);
+        addTraineeModal.root.SetActive(false);
+
+        finishTrainingModal = NewModal("EndTraining", parent, 380f, () => CloseModalState(finishTrainingModal),
+            ColAmber, ColAmberHi, iconCheck, "TRAINING SESSION", "END SESSION", "Review the runs before closing this session.");
+        panel = finishTrainingModal.panel;
+        trainingSummary = Txt(panel, "", FsBody, ColText, TextAlignmentOptions.Center, FontStyles.Normal, false, false);
+        trainingSummary.richText = false;
+        TopStrip(trainingSummary.rectTransform, 36f, 36f, 222f, 162f);
+        TrainingButton(panel, "ConfirmEndTraining", "CONFIRM END SESSION", 418f, () =>
+        {
+            BackendSync.EnsureInstance().FinishTraining();
+            CloseModalState(finishTrainingModal);
+            CloseModalState(resumeTrainingModal);
+            RefreshTrainingHome();
+            ShowToast("TRAINING SESSION SAVED", 2.5f, ColEmerald);
+        });
+        TrainingButton(panel, "KeepTraining", "CONTINUE TRAINING", 542f, () => CloseModalState(finishTrainingModal));
+        finishTrainingModal.root.SetActive(false);
+
+        resumeTrainingModal = NewModal("ResumeTraining", parent, 365f, null,
+            ColCyan, ColCyanHi, iconCheck, "TRAINING SESSION", "RESUME TRAINING",
+            "An unfinished session is saved on this device.");
+        panel = resumeTrainingModal.panel;
+        TrainingButton(panel, "ResumeTraining", "RESUME SESSION", 300f, () =>
+        {
+            BackendSync.EnsureInstance().ResumeTraining();
+            CloseModalState(resumeTrainingModal);
+            RefreshTrainingHome();
+        });
+        TrainingButton(panel, "ReviewPreviousSession", "END PREVIOUS SESSION", 424f, OpenTrainingAction);
+        resumeTrainingModal.root.SetActive(false);
+    }
+
+    TMP_InputField TrainingInput(RectTransform panel, string name, string placeholder, float top)
+    {
+        TMP_InputField input = MakeInputField(panel, name, "", placeholder, FsBody, 28,
+            new Vector4(30f, 8f, 30f, 8f), out _);
+        input.characterLimit = 60;
+        input.lineType = TMP_InputField.LineType.SingleLine;
+        TopStrip((RectTransform)input.transform, 36f, 36f, top, TouchMin);
+        return input;
+    }
+
+    Button TrainingButton(RectTransform panel, string name, string label, float top, UnityEngine.Events.UnityAction action)
+    {
+        Button button = GhostButton(panel, name, label, ColCyanHi, action, FsButton);
+        TopStrip((RectTransform)button.transform, 36f, 36f, top, TouchMin);
+        return button;
+    }
+
+    void BackToRoster()
+    {
+        CloseModalState(addTraineeModal);
+        RefreshTraineeMatch();
+        OpenModalState(traineeModal);
+    }
+
+    void RefreshTraineeMatch()
+    {
+        string query = traineeSearch.text.Trim();
+        var matches = BackendSync.GetTrainees().FindAll(profile =>
+            profile.id.IndexOf(query, System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            profile.name.IndexOf(query, System.StringComparison.OrdinalIgnoreCase) >= 0);
+        selectedTrainee = matches.Count == 0 ? null : matches[rosterIndex % matches.Count];
+        selectTraineeButton.interactable = selectedTrainee != null;
+        rosterMatch.text = selectedTrainee == null ? "No matching trainees" :
+            selectedTrainee.name + " · " + selectedTrainee.id + "  (" +
+            (rosterIndex % matches.Count + 1) + "/" + matches.Count + ")";
+    }
+
+    void SaveNewTrainee()
+    {
+        string id = SanitizeId(newTraineeId.text);
+        string name = newTraineeName.text.Trim();
+        if (id.Length == 0 || name.Length == 0)
+        {
+            ShowToast("ENTER NAME AND EMPLOYEE ID", 2.5f, ColAmber);
+            return;
+        }
+        if (BackendSync.GetTrainees().Exists(profile => profile.id == id))
+        {
+            ShowToast("THIS EMPLOYEE ID IS ALREADY SAVED", 2.5f, ColAmber);
+            return;
+        }
+        ConfirmTrainee(new BackendSync.TraineeProfile { id = id, name = name });
+    }
+
+    void ConfirmTrainee(BackendSync.TraineeProfile profile)
+    {
+        if (profile == null) return;
+        BackendSync.EnsureInstance().StartTraining(profile);
+        activeTraineeId = profile.id;
+        CloseModalState(traineeModal);
+        CloseModalState(addTraineeModal);
+        RefreshTrainingHome();
     }
 
     void BuildStatusPill(Transform parent)
@@ -685,6 +826,7 @@ public class MainMenuController : MonoBehaviour
     {
         RectTransform content = NewRect("Modules", parent);
         Fill(content, Margin, ContentBottom, Margin, ContentTop);
+        trainingModules = content.gameObject;
 
         VerticalLayoutGroup vlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
         vlg.spacing = 22f;
@@ -695,6 +837,9 @@ public class MainMenuController : MonoBehaviour
         vlg.childForceExpandHeight = false;
 
         BuildSectionHead(content);
+        trainingHomeLabel = Txt(content, "", FsLabel, ColText, TextAlignmentOptions.Center, FontStyles.Normal, false, false);
+        trainingHomeLabel.richText = false;
+        trainingHomeLabel.gameObject.AddComponent<LayoutElement>().preferredHeight = 74f;
 
         CanvasGroup arCard = BuildHeroCard(content, "Card_AR", ColAmber, ColAmberHi, iconAR,
             "MODULE 01  -  FIELD AR", "AR EQUIPMENT INSPECTION",
@@ -893,7 +1038,7 @@ public class MainMenuController : MonoBehaviour
         Navigation nav = dimBtn.navigation;
         nav.mode = Navigation.Mode.None;
         dimBtn.navigation = nav;
-        dimBtn.onClick.AddListener(onDimTap);
+        if (onDimTap != null) dimBtn.onClick.AddListener(onDimTap);
 
         Glass g = MakeGlass("Panel", root, 44, ColGlassDeep, ColRim, 0.34f, 2, true, true);
         RectTransform panel = g.rt;
@@ -1178,44 +1323,6 @@ public class MainMenuController : MonoBehaviour
         return sb.ToString();
     }
 
-    // Persist on every keystroke so a scene launch can never use a stale ID.
-    void OnTraineeIdChanged(string value)
-    {
-        string id = SanitizeId(value);
-        if (string.IsNullOrEmpty(id)) return;   // keep the last valid ID while the field is empty
-        activeTraineeId = id;
-        PlayerPrefs.SetString(TraineeIdPrefKey, id);
-    }
-
-    void OnTraineeIdCommitted(string value)
-    {
-        string id = SanitizeId(value);
-        if (string.IsNullOrEmpty(id)) id = string.IsNullOrEmpty(activeTraineeId) ? DefaultTraineeId : activeTraineeId;
-        activeTraineeId = id;
-        operatorId = id;
-        if (traineeField != null && traineeField.text != id) traineeField.SetTextWithoutNotify(id);
-        PlayerPrefs.SetString(TraineeIdPrefKey, id);
-        PlayerPrefs.Save();
-        PushBackendString(new[] { "traineeId", "TraineeId", "operatorId", "OperatorId" }, id);
-        ShowToast("TRAINEE ID ACTIVE: " + id, 1.8f, ColEmerald);
-    }
-
-    void CommitTraineeIdNow()
-    {
-        if (traineeField != null) OnTraineeIdCommittedSilently(traineeField.text);
-    }
-
-    void OnTraineeIdCommittedSilently(string value)
-    {
-        string id = SanitizeId(value);
-        if (string.IsNullOrEmpty(id)) id = string.IsNullOrEmpty(activeTraineeId) ? DefaultTraineeId : activeTraineeId;
-        activeTraineeId = id;
-        operatorId = id;
-        PlayerPrefs.SetString(TraineeIdPrefKey, id);
-        PlayerPrefs.Save();
-        PushBackendString(new[] { "traineeId", "TraineeId", "operatorId", "OperatorId" }, id);
-    }
-
     // BackendSync is optional and may live in another scene (DontDestroyOnLoad). Reflection keeps
     // this menu compiling without it; any matching writable string member receives the value.
     static void PushBackendString(string[] memberNames, string value)
@@ -1435,7 +1542,7 @@ public class MainMenuController : MonoBehaviour
 
     public void OnVRModeClicked()
     {
-        OpenModal();
+        if (BackendSync.EnsureInstance().HasTraining) OpenModal();
     }
 
     // Closes BOTH VR dialogs. Each has its own coroutine, so neither close cancels the other.
@@ -1578,16 +1685,13 @@ public class MainMenuController : MonoBehaviour
 
     void LoadScene(string sceneName)
     {
-        if (loading) return;
+        if (loading || !BackendSync.EnsureInstance().HasTraining || BackendSync.Instance.NeedsTrainingResume) return;
         if (!SceneAvailable(sceneName))
         {
             Debug.LogError("[MainMenu] Scene '" + sceneName + "' is not in Build Profiles.");
             ShowToast("Scene '" + sceneName + "' is not in Build Profiles.", 3f, ColCrimson);
             return;
         }
-        // Every drill reads the same key, so make sure the latest ID is on disk first.
-        CommitTraineeIdNow();
-
         // Start the recorded session before the scene loads. The id is generated locally so
         // this works even when the trainer backend is unreachable.
         BackendSync sync = BackendSync.EnsureInstance();
@@ -1599,7 +1703,7 @@ public class MainMenuController : MonoBehaviour
             : string.Empty;
         sync.BeginSession(scenario, mode, title, controlMode, true);
 
-        StartCoroutine(LoadRoutine(sceneName, sync.ActiveSessionId, title));
+        StartCoroutine(LoadRoutine(sceneName, sync.TrainingId, title));
     }
 
     string ScenarioForScene(string sceneName)
@@ -1686,7 +1790,10 @@ public class MainMenuController : MonoBehaviour
         if (configModal != null && configModal.isOpen) { CloseConfigModal(); return; }
         if (modeModal != null && modeModal.isOpen) { CloseModeModal(); return; }
         if (infoModal != null && infoModal.isOpen) { CloseModal(); return; }
-        if (traineeField != null && traineeField.isFocused) { traineeField.DeactivateInputField(); return; }
+        if (finishTrainingModal.isOpen) { CloseModalState(finishTrainingModal); return; }
+        if (addTraineeModal.isOpen) { BackToRoster(); return; }
+        if (traineeModal.isOpen) { CloseModalState(traineeModal); return; }
+        if (resumeTrainingModal.isOpen) return;
 
         if (Time.unscaledTime - lastBackTime < 2f)
         {
@@ -2158,7 +2265,6 @@ public class MainMenuController : MonoBehaviour
 
         iconAR       = MakeArIcon();
         iconVR       = MakeVrIcon();
-        iconPencil   = MakePencilIcon();
         iconGear     = MakeGearIcon();
         iconArrow    = MakeArrowIcon();
         iconCheck    = MakeCheckIcon();
@@ -2513,21 +2619,7 @@ public class MainMenuController : MonoBehaviour
     }
 
     // Pencil / edit glyph.
-    Sprite MakePencilIcon()
-    {
-        IconCanvas ic = new IconCanvas(128);
-        Vector2 d = V(0.7071f, 0.7071f), nrm = V(-0.7071f, 0.7071f);
-        Vector2 a = V(44f, 44f), b = V(98f, 98f), tip = V(22f, 22f);
-        const float hw = 12f;
-        ic.Path(new[] { tip, a + nrm * hw, b + nrm * hw, b - nrm * hw, a - nrm * hw }, true, 7f, 1f);
-        ic.Line(a + nrm * hw, a - nrm * hw, 6f, 1f);
-        Vector2 band = a + d * 40f;
-        ic.Line(band + nrm * hw, band - nrm * hw, 6f, 1f);
-        ic.Convex(new[] { tip, tip + d * 13f + nrm * 5f, tip + d * 13f - nrm * 5f }, 1f);
-        return IconSprite(ic, "IconPencil");
-    }
 
-    // Gear (8 teeth) for the SERVER button.
     Sprite MakeGearIcon()
     {
         IconCanvas ic = new IconCanvas(128);

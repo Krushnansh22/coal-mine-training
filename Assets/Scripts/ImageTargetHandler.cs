@@ -167,6 +167,7 @@ public class ImageTargetHandler : MonoBehaviour
 
     void Start()
     {
+        BackendSync.EnsureInstance().EnsureActiveSession("AR_PPE_INSPECTION", "AR", "AR Equipment Inspection");
         if (trackedImageManager == null) trackedImageManager = FindAnyObjectByType<ARTrackedImageManager>();
         if (trackedImageManager == null) Debug.LogError("ImageTargetHandler: no ARTrackedImageManager found in the scene.");
         else Subscribe();
@@ -620,6 +621,8 @@ public class ImageTargetHandler : MonoBehaviour
             totalAnswered++;
             if (isCorrect) score++;
             results[key] = isCorrect;
+            BackendSync.Instance?.LogEvent("inspection", "answer", data.title,
+                isCorrect ? "Correct" : "Incorrect", isCorrect ? "info" : "warning", isCorrect ? 1 : 0);
         }
 
         string text = Header(data);
@@ -759,7 +762,11 @@ public class ImageTargetHandler : MonoBehaviour
         if (!sessionSaved)
         {
             sessionSaved = true;
-            if (BackendSync.Instance != null) BackendSync.Instance.SaveAndSyncScore(score, itemDatabase.Count);
+            BackendSync sync = BackendSync.EnsureInstance();
+            if (itemsSeen.Count >= itemDatabase.Count)
+                sync.SaveAndSyncScore(score, itemDatabase.Count);
+            else
+                sync.AbandonSession("Exited before completing AR equipment inspection.", score, totalAnswered);
         }
         if (Application.CanStreamedLevelBeLoaded(mainMenuSceneName)) SceneManager.LoadScene(mainMenuSceneName);
         else Debug.LogError("Scene '" + mainMenuSceneName + "' is not in Build Profiles.");
@@ -872,6 +879,8 @@ public class ImageTargetHandler : MonoBehaviour
     IEnumerator ShowCompletionAfter(float delay)
     {
         completionShown = true;
+        sessionSaved = true;
+        BackendSync.EnsureInstance().SaveAndSyncScore(score, itemDatabase.Count, "AR");
         yield return new WaitForSeconds(delay);
 
         int total = itemDatabase.Count;
