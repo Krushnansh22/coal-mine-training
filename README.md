@@ -10,7 +10,13 @@ A single Android application containing two modes:
 
 ## Project Status
 
-🚧 **In development.** AR Mode is functional end-to-end: main menu, camera pass-through, image recognition, info panels, quiz questions, and a live score counter all work and have been tested on a physical device (Samsung Galaxy S24 FE). VR Mode, results screen, backend, and dashboard are not yet started.
+✅ **Functional end-to-end.** The Android app now ships both AR and VR training modes, a recorded-session pipeline, and a full trainer dashboard:
+
+- AR Mode — image-target PPE/hazard inspection with holograms, quizzes, and a completion report.
+- VR Mode — Scenario 01 (roof fall, toxic gas, smoke-maze evacuation) and Scenario 02 (controlled blasting and misfire protocol).
+- Recorded sessions — every drill gets a unique `CMVR-...` session ID, shown for ~3.5 s before the scene loads; events, competencies, timing, and outcomes are stored in MongoDB.
+- Trainer dashboard — session table with scenario/status filters, a session detail modal with event timeline, and a server-rendered PDF report per session.
+- Offline-first — Unity queues start/event/complete requests locally and replays them when the backend is reachable.
 
 ---
 
@@ -21,8 +27,8 @@ A single Android application containing two modes:
 | App (AR + VR) | Unity 6 (6000.5.10f1), C# |
 | AR | AR Foundation, ARCore XR Plugin |
 | VR | XR Interaction Toolkit, OpenXR |
-| Backend (planned) | Node.js, Express, MongoDB Atlas |
-| Dashboard (planned) | React + Vite |
+| Backend | Node.js, Express 5, Mongoose 9, MongoDB, PDFKit |
+| Dashboard | React 19 + Vite + Tailwind CSS + Recharts |
 | Version Control | Git, Git LFS (for large binary assets) |
 
 ---
@@ -34,11 +40,12 @@ CoalMineVR/
 ├── Assets/
 │   ├── ARImages/       # Reference images used for AR Image Target recognition
 │   ├── Prefabs/        # Reusable objects (info panel Canvas, placement Cube)
-│   ├── Scenes/         # Unity scenes (MainMenu, ARMode)
-│   ├── Scripts/        # C# scripts (menu, AR/quiz logic)
+│   ├── Scenes/         # Unity scenes (MainMenu, ARMode, VRMode, BlastingMode)
+│   ├── Scripts/        # C# scripts (menu, session recorder, AR/VR logic)
 │   └── Settings/       # URP render pipeline & project settings assets
 ├── Packages/           # Unity package dependencies
 ├── ProjectSettings/    # Unity project configuration
+├── TrainerDashboard/   # Express API + MongoDB + React dashboard + PDF reports
 ├── .gitignore          # Unity-specific ignore rules
 └── .gitattributes      # Git LFS tracking rules for large files
 ```
@@ -103,18 +110,47 @@ git push
 
 ## Current Features Implemented
 
-- [x] Main menu with Start AR Mode and VR Mode (Coming Soon) buttons
-- [x] AR camera pass-through (fixed via AR Background Renderer Feature on URP Renderer)
-- [x] AR plane detection + tap-to-place object (early pipeline test)
-- [x] AR Image Target recognition — six items: Safety Helmet, Gas Mask, Danger: Toxic Gas sign, Roof Instability sign, Escape Route sign, Multi Gas Detector
-- [x] Floating info panel per recognized image, billboard-facing the camera for readability
-- [x] Quiz layer: each item shows a question with two tappable answers after a short delay, marked correct/incorrect
-- [x] Live on-screen score counter (Score: X/Y)
-- [ ] Results screen summarizing session performance
-- [ ] VR mine environment
-- [ ] VR hazard scenario with gaze-based interaction
-- [ ] Backend (Node.js + MongoDB)
-- [ ] Trainer dashboard (React)
+- [x] Main menu with AR Mode, Scenario 01 VR, and Scenario 02 Blasting launch buttons
+- [x] Unique recorded session per drill (`CMVR-...`), with a 3.5 s session-ID splash before scene load
+- [x] Offline-first session recorder: start, batched events, complete/abandon, audit trail, and queued replay
+- [x] AR camera pass-through with six image targets (helmet, mask, danger sign, roof sign, escape route, gas detector)
+- [x] AR quizzes, holographic detector calibration, checklist drawer, and completion report
+- [x] Scenario 01 VR: strata sounding, roof fall, toxic gas blackout, self-rescuer, smoke maze, shaft evacuation
+- [x] Scenario 02 VR: galvanometer checks, sentry posts, firing key, detonation, and misfire cool-down
+- [x] Per-session competency breakdowns, outcome summaries, duration, device metadata, and error counts
+- [x] Trainer dashboard: session list, scenario/mode/status filters, KPI cards, and charts
+- [x] Session detail modal with competency table and event timeline
+- [x] Server-rendered PDF report per session, linked from the dashboard and the Unity debrief/certificate
+- [x] Legacy score-only ingestion retained for older APKs
+
+---
+
+## Training Sessions & Reports
+
+1. On the main menu, choose a scenario. The app creates a session ID like
+   `CMVR-S01-20261211-143205-A7F3` and displays it for ~3.5 seconds while the scene loads.
+2. During the drill, phase changes, decisions, violations, quiz answers, and AR scans are logged as events.
+3. On completion (or early exit), the final score, competencies, timing, and outcome are saved to MongoDB.
+4. Open the trainer dashboard at `http://localhost:5173`, click any session row for full detail, or click the
+   PDF icon to download the report. The same PDF link is available from the in-game debrief/certificate.
+
+Backend API and schema details are documented in [`TrainerDashboard/context.md`](TrainerDashboard/context.md).
+
+---
+
+## Deployment
+
+The backend and dashboard are ready for a free cloud deployment:
+
+1. Create a **MongoDB Atlas M0** cluster and a dedicated read/write user.
+2. Deploy `TrainerDashboard/` to **Vercel** (Root Directory `TrainerDashboard`, env `MONGODB_URI`).
+   Vercel auto-detects the Express app exported by `server.js`; no adapter or rewrite files are needed.
+3. Deploy `TrainerDashboard/frontend/` to a second **Vercel** project
+   (Root Directory `TrainerDashboard/frontend`, env `VITE_API_URL=https://<backend>.vercel.app`).
+4. In the Unity app, open **SERVER CONFIG** and set the backend URL.
+
+Step-by-step instructions, Atlas setup, Render alternative, and troubleshooting are in
+[`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md).
 
 ---
 

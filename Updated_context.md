@@ -117,15 +117,19 @@ CoalMineVR/
 │   └── TagManager.asset                    # Physics layers and tags
 │
 └── TrainerDashboard/                       # Full-Stack Supervisor Telemetry Platform
-    ├── .env                                # Backend environment configuration
+    ├── .env                                # Backend environment configuration (git-ignored)
     ├── .env.example                        # Example environment template
     ├── .gitignore                          # Node & frontend build ignore rules
+    ├── DEPLOYMENT.md                       # Atlas + Vercel deployment walkthrough
     ├── context.md                          # Self-contained TrainerDashboard technical context
     ├── package.json                        # Backend npm dependencies (Express, Mongoose, CORS)
     ├── package-lock.json                   # Backend lockfile
-    ├── server.js                           # Express REST API server & MongoDB connection
+    ├── server.js                           # Express REST API server, session model & routes
+    ├── lib/
+    │   └── pdfReport.js                    # PDFKit session report builder
     │
     └── frontend/                           # React + Vite Single Page Application
+        ├── .env.example                    # VITE_API_URL template for production builds
         ├── index.html                      # HTML entry point with industrial styling
         ├── package.json                    # Frontend dependencies (React 19, Tailwind, Recharts)
         ├── package-lock.json               # Frontend lockfile
@@ -224,50 +228,72 @@ CoalMineVR/
 ---
 
 ### 4.5. Telemetry & Data Layer (`BackendSync.cs`)
-- **Offline-First Persistent Queue**: Designed specifically for low-connectivity underground or industrial field environments.
+- **Offline-First Session Recorder**: Designed specifically for low-connectivity underground or industrial field environments.
+- **Session Lifecycle**: `BeginSession()` in the main menu generates a unique `CMVR-<scenario>-<yyyyMMdd-HHmmss>-<4hex>` ID and queues `POST /api/sessions/start`; scenario managers call `EnsureActiveSession()` and `LogEvent()`; debriefs call `EndSession()` with competency rows, or `AbandonSession()` when the trainee exits early.
 - **Local Persistence & Auto-Flush**:
   - Reads `CMVR_TraineeId` (fallback `"EMP-1042"`) and `CMVR_BackendUrl` (fallback `"http://localhost:3000/api/sessions"`) from `PlayerPrefs`.
-  - Appends every session as JSON Lines to both an audit log (`offline_scores.json`) and a pending sync queue (`offline_queue.jsonl`) in `Application.persistentDataPath`.
-  - Automatically flushes `offline_queue.jsonl` via `UnityWebRequest` `POST` (8 s timeout) on `Awake()`, after every session, and on demand via `TriggerManualSync()` from the Main Menu Server Config modal.
-  - Supports `SaveAndSyncScore(int, int)` (auto-detecting `"AR"` vs `"VR"` from active scene name) and `SaveAndSyncScore(int, int, string modeOverride)`.
-- **Session Data Model**:
+  - Every request (start, event batch, complete, abandon) is written to a JSONL queue (`offline_queue.jsonl`) before transmission, so it replays in order once the backend is reachable.
+  - Also appends human-readable audit trails to `session_audit.jsonl` and completed payloads to `offline_scores.json`.
+  - Automatically flushes on `Awake()`, on a 25 s phone-home tick, after every session, and on demand via `TriggerManualSync()` from the Main Menu Server Config modal.
+  - Legacy queue lines (bare score-only payloads) are migrated to `POST /api/sessions`.
+- **Compatibility**: `SaveAndSyncScore(int,int[,string])` is preserved for older call sites; it now routes through the session lifecycle.
+- **Session Start Model**:
   ```json
   {
+    "sessionId": "CMVR-S01-20261211-143205-A7F3",
     "traineeId": "EMP-1042",
     "mode": "VR",
-    "score": 75,
-    "totalAnswered": 100,
-    "deviceModel": "Samsung SM-S711B"
+    "scenario": "S01_ROOF_GAS_SMOKE",
+    "scenarioTitle": "Roof Fall, Toxic Gas & Smoke Maze",
+    "deviceModel": "Samsung SM-S711B",
+    "deviceOs": "Android 14",
+    "appVersion": "1.0.0",
+    "controlMode": "STANDARD",
+    "startedAt": "2026-12-11T14:32:05Z"
   }
   ```
 
 ---
 
 ### 4.6. Backend Service (`TrainerDashboard/server.js`)
-- **Architecture**: Lightweight Node.js service running Express 5 and Mongoose 9.
-- **Database Schema**:
+- **Architecture**: Node.js service running Express 5, Mongoose 9, and PDFKit for server-rendered reports.
+- **Database Schema** (single `sessions` collection, unique `sessionId` index):
+  - `sessionId` (String, required, unique): client-generated `CMVR-...` identifier.
   - `traineeId` (String, required, indexed)
   - `mode` (String, enum: `['AR', 'VR']`, required)
-  - `score` (Number, min: 0, required)
-  - `totalAnswered` (Number, min: 0, required)
-  - `deviceModel` (String, default: `'Unknown Device'`)
-  - `timestamp` (Date, default: `Date.now`, indexed descending)
+  - `scenario`, `scenarioTitle` (String)
+  - `status` (String, enum: `['in_progress', 'completed', 'abandoned']`)
+  - `score`, `totalAnswered`, `percentage`, `passMark` (0-1), `passed`, `errorCount`
+  - `startedAt`, `completedAt`, `durationSeconds`, `timestamp` (indexed descending)
+  - `deviceModel`, `deviceOs`, `appVersion`, `controlMode`
+  - `competencies[]` (`code`, `title`, `correct`, `points`, `maxPoints`, `note`)
+  - `events[]` (`eventId`, `at`, `elapsedSeconds`, `phase`, `type`, `severity`, `title`, `detail`, `points`)
+  - `outcomeSummary`, `legacy`
 - **API Endpoints**:
-  - `GET /health`: Service health, uptime, and database connection state (`connected`, `disconnected`, etc.).
-  - `POST /api/sessions`: Ingestion endpoint for Unity client payloads with schema validation.
-  - `GET /api/dashboard/results`: Returns all recorded sessions sorted newest first for dashboard telemetry.
+  - `GET /health`: Service health, uptime, and database connection state.
+  - `POST /api/sessions/start`: Creates or reuses an `in_progress` session (idempotent by `sessionId`).
+  - `POST /api/sessions/:sessionId/events`: Appends a deduplicated telemetry batch (event cap 1000).
+  - `POST /api/sessions/:sessionId/complete`: Upserts the final result, competencies, and remaining events.
+  - `POST /api/sessions/:sessionId/abandon`: Marks an early exit while preserving partial telemetry.
+  - `GET /api/sessions`: Paginated/filterable list (`traineeId`, `mode`, `scenario`, `status`, `from`, `to`, `search`, `page`, `limit`).
+  - `GET /api/sessions/:sessionId`: Full session detail (accepts session ID or Mongo `_id`).
+  - `GET /api/sessions/:sessionId/report.pdf`: Server-rendered detailed PDF report (PDFKit).
+  - `POST /api/sessions`: Legacy score-only ingestion retained for older APKs.
+  - `GET /api/dashboard/results`: Legacy newest-first array retained for older dashboards.
 
 ---
 
 ### 4.7. Trainer Dashboard Frontend (`TrainerDashboard/frontend/`)
 - **Architecture**: Single Page Application built with React 19, Vite, and Tailwind CSS.
 - **Analytics Visualizations (Recharts)**:
-  - *Composed Timeline Chart*: Combines daily training volume bars with a 70% passing threshold benchmark line.
+  - *Composed Timeline Chart*: Score bars coloured by each session's recorded pass result, with the 75–80% scenario pass band marked.
   - *Mode Distribution Pie Chart*: Compares AR inspection sessions against VR emergency drills.
-  - *Metric KPI Cards*: Total sessions completed, overall pass rate percentage, average score percentage, and active hardware breakdown.
+  - *Metric KPI Cards*: Total sessions, average score, pass rate (completed sessions only), and hardware breakdown.
 - **Operational Features**:
-  - Live auto-polling toggle with configurable frequency.
-  - Multi-criteria filtering: search by Trainee ID / Employee code, filter by Mode (`ALL`, `VR`, `AR`), and filter by Status (`PASS`, `FAIL`).
+  - Live auto-polling toggle and manual refresh.
+  - Multi-criteria filtering: session ID / trainee / device / scenario search, Mode, Scenario, and Status (Passed / Failed / Live).
+  - Session table columns: Session ID (+device), Trainee, Scenario, Mode, Score, Status (with per-session pass mark), Duration, Timestamp, and report actions.
+  - Row click opens `SessionDetailModal.jsx`: full metadata, result summary, competency table, event timeline, and a one-click PDF report download.
   - Graceful fallback: If backend or database is unreachable, seamlessly switches to `DEMO_SESSIONS` telemetry with a persistent warning banner.
 
 ---
@@ -290,9 +316,9 @@ CoalMineVR/
 | **VR Mode** | Cap-lamp navigation, T-junction airway choice, shaft cage evacuation & DGMS debrief | Fully functional |
 | **VR Mode** | Dual control mode: Virtual on-screen joystick/gyro look OR physical AR marker walk | Fully functional |
 | **VR Mode** | Scenario 2 v2: Live-jitter galvanometer, sentry roadblocks, firing key, misfire cooldown, Android waveform haptics, `S02_BLASTING` sync | Fully functional |
-| **Data Layer**| Offline-first persistent sync queue (`offline_queue.jsonl` + `offline_scores.json`) with startup/post-session auto-flush & manual retry | Fully functional |
-| **Backend** | Express 5 + Mongoose REST API (`/health`, `/api/sessions`, `/api/dashboard/results`) | Tested & operational |
-| **Dashboard** | React 19 + Vite + Tailwind + Recharts supervisory telemetry portal with filters | Fully functional with live API & demo fallback |
+| **Data Layer**| Offline-first request queue (`offline_queue.jsonl` + `session_audit.jsonl` + `offline_scores.json`) with startup/phone-home auto-flush, idempotent replay & manual retry | Fully functional |
+| **Backend** | Express 5 + Mongoose REST API (`/health`, session lifecycle, filters, detail, PDF report, legacy endpoints) | Tested & operational |
+| **Dashboard** | React 19 + Vite + Tailwind + Recharts supervisory telemetry portal with session detail modal and PDF download | Fully functional with live API & demo fallback |
 | **Docs** | Added `TrainerDashboard/context.md` and `scenario2.md` technical documentation | Up to date |
 | **Build** | Compiled Android APK (`Builds/CoalMineVR-Test.apk`, 47.8 MB) | Build generated successfully |
 
@@ -309,7 +335,7 @@ CoalMineVR/
 
 | Priority | Feature / Task | Current Status | Description & Recommended Next Steps |
 |---|---|---|---|
-| **Medium** | **Scenario-Level Tracking in Backend & Dashboard** | Unity sends `mode` (`AR`/`VR`) only | Add an optional `scenario` field (e.g. `S01_EVAC`, `S02_BLASTING`) to `TrainerDashboard/server.js` `sessionSchema`, `BackendSync.SessionData`, and `App.jsx` table/filters. |
+| **Completed** | **Session Records, Detail & PDF Reports** | `sessionId`, `scenario`, `status`, competencies, events, server-side PDF, dashboard detail modal | Delivered across `BackendSync.cs`, `MainMenuController.cs`, all three scenario scripts, `server.js`, `lib/pdfReport.js`, and `SessionDetailModal.jsx`. |
 | **Medium** | **Stereoscopic VR Mode (Google Cardboard / Mobile VR Headset)** | Monoscopic phone look | Add a dual-viewport split-screen stereoscopic camera option for phone-holder VR headsets. |
 | **Medium** | **Additional Hazard Scenarios** | 2 Scenarios Completed | Implement Scenario 3: *Underground Inundation / Water Inrush* and Scenario 4: *Conveyor Belt Friction Fire*. |
 | **Low** | **Production Deployment & Dockerization** | Local development | Add `Dockerfile` and `docker-compose.yml` to bundle MongoDB, Express API, and the React frontend for automated one-click cloud deployment. |
@@ -338,6 +364,9 @@ CoalMineVR/
 ### 6.3. Running the Backend Service
 ```bash
 cd TrainerDashboard
+# Optional: copy the env template and paste an Atlas URI
+cp .env.example .env
+
 # Install dependencies (first time only)
 npm install
 
@@ -359,6 +388,14 @@ npm install
 npm run dev
 ```
 *Dashboard URL*: Open `http://localhost:5173` in your browser.
+
+### 6.5. Deploying to Free Cloud Services (Vercel + MongoDB Atlas)
+1. **MongoDB Atlas:** create a free **M0** cluster, add a dedicated read/write user, allow `0.0.0.0/0` (Vercel egress IPs are dynamic), and copy the `mongodb+srv://...` URI. Append `?retryWrites=true&w=majority&maxPoolSize=5`.
+2. **Backend on Vercel:** import the repo, set **Root Directory** to `TrainerDashboard`, keep the auto-detected framework preset, and add the `MONGODB_URI` environment variable. Vercel auto-detects the Express app exported by `server.js`, and cached connections in `server.js` make repeated serverless invocations reuse one MongoDB pool.
+3. **Dashboard on Vercel:** create a second project from the same repo with **Root Directory** `TrainerDashboard/frontend`, framework **Vite**, build `npm run build`, output `dist`, and `VITE_API_URL=https://<backend>.vercel.app`.
+4. **Unity:** open **SERVER CONFIG** in the app and enter the backend URL (stored as `CMVR_BackendUrl`), or change `defaultBackendUrl` in `MainMenuController.cs` before building.
+
+A **Render** free web service is a drop-in alternative for the backend (`npm install` / `npm start`, root `TrainerDashboard`) if serverless cold starts are undesirable. Full instructions and troubleshooting live in [`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md).
 
 ---
 
