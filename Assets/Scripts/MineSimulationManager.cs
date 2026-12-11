@@ -160,7 +160,6 @@ public class MineSimulationManager : MonoBehaviour
     [SerializeField, Range(1f, 6f)] private float arWalkMultiplier = 3f;
 
     private Vector3 arWalkOriginLocalPos;
-    private Vector3 arLastWrittenLocalPos; // last pose WE wrote - lets us recognise a fresh raw pose from the driver
     private bool hasArWalkOrigin;
 
     // ---------------------------------------------------------------- Layout constants (metres)
@@ -297,6 +296,7 @@ public class MineSimulationManager : MonoBehaviour
     private string lastARScanDiag;
     private XROrigin arOrigin;
     private ARTrackedImageManager arImageManager;
+    private Transform arCameraOffset;
     private Camera arCamera;
     private Transform arAnchor;     // yaw-only upright parent representing the marker in the room
     private Vector3 arAnchorHomePos;
@@ -533,12 +533,10 @@ public class MineSimulationManager : MonoBehaviour
         bool scanning = arMarkerMode && !arAnchored;
         if (phase != Phase.Debrief && !scanning) elapsed += dt;
 
-        // UpdateARTracking() deliberately does NOT run here. The AR TrackedPoseDriver writes the
-        // RAW device pose into the camera during InputUpdateType.Dynamic, which Unity documents
-        // as running BEFORE every MonoBehaviour.Update() - so reading the camera in Update()
-        // would seed basePos with the UNMULTIPLIED pose and push every phase trigger out to the
-        // full physical walking distance (~25 m to the cave-in). It runs in LateUpdate(), after
-        // arWalkMultiplier has been applied to the camera (see LateUpdate).
+        // Apply AR walk multiplier to arCameraOffset and sync basePos/yaw/pitch BEFORE
+        // HandleInput, UpdateFocus, and UpdateTriggers run so raycasts & phase gates
+        // always see the live multiplied pose.
+        ApplyARWalkMultiplierAndSync();
 
         HandleBackButton();
         UpdateCanvasLayout();
@@ -856,6 +854,7 @@ public class MineSimulationManager : MonoBehaviour
 
             GameObject camOffset = new GameObject("ARCameraOffset");
             camOffset.transform.SetParent(arRigRoot.transform, false);
+            arCameraOffset = camOffset.transform;
 
             arOrigin = arRigRoot.AddComponent<XROrigin>();
             arOrigin.Camera = cam;                      // the scene's Main Camera
@@ -1015,31 +1014,40 @@ public class MineSimulationManager : MonoBehaviour
             arEnvSaved = true;
         }
 
-        // Upright anchor at the marker, yaw aligned to the marker's tracked forward
-        // (projected to the horizontal plane so the tunnel doesn't tilt with the phone).
+        // Upright anchor oriented straight ahead of the trainee's horizontal camera heading
+        // (falling back to the marker's horizontal forward, then Vector3.forward).
         Vector3 markerPos = img.transform.position;
-        Vector3 markerFwd = img.transform.forward;
-        markerFwd.y = 0f;
-        if (markerFwd.sqrMagnitude < 1e-4f && arCamera != null)
+        Vector3 anchorFwd = Vector3.zero;
+        if (arCamera != null)
         {
-            // Flat marker can report a degenerate forward; fall back to the camera heading.
-            markerFwd = arCamera.transform.forward;
-            markerFwd.y = 0f;
+            anchorFwd = arCamera.transform.forward;
+            anchorFwd.y = 0f;
         }
-        if (markerFwd.sqrMagnitude < 1e-4f) markerFwd = Vector3.forward;
-        markerFwd.Normalize();
-        Quaternion yawRot = Quaternion.LookRotation(markerFwd, Vector3.up);
+        if (anchorFwd.sqrMagnitude < 1e-4f)
+        {
+            anchorFwd = img.transform.forward;
+            anchorFwd.y = 0f;
+        }
+        if (anchorFwd.sqrMagnitude < 1e-4f) anchorFwd = Vector3.forward;
+        anchorFwd.Normalize();
+        Quaternion yawRot = Quaternion.LookRotation(anchorFwd, Vector3.up);
+
+        // Align the anchor horizontally with the camera at lock-on (keeping floor Y from the
+        // marker) so basePos starts cleanly at ArStartLocal (-8 m) facing down the drift.
+        Vector3 anchorPos = arCamera != null
+            ? new Vector3(arCamera.transform.position.x, markerPos.y, arCamera.transform.position.z)
+            : markerPos;
 
         GameObject anchorGO = new GameObject("ARMarkerAnchor");
         arAnchor = anchorGO.transform;
-        arAnchor.SetPositionAndRotation(markerPos, yawRot);
-        arAnchorHomePos = markerPos;
+        arAnchor.SetPositionAndRotation(anchorPos, yawRot);
+        arAnchorHomePos = anchorPos;
         arAnchorHomeRot = yawRot;
         arWorldDrift = Vector3.zero;
 
-        // Anchor the mine's floor entrance (ArStartLocal flattened to y = 0) at the marker so
+        // Anchor the mine's floor entrance (ArStartLocal flattened to y = 0) at the anchor so
         // the tunnel floor sits on the real floor and the trainee's eyes land at eye height.
-        Vector3 floorStart = new Vector3(ArStartLocal.x, 0f, ArStartLocal.z);
+        Vector3 floorStart = new Vector3(0f, 0f, ArStartLocal.z);
         envRoot.SetParent(arAnchor, false);
         envRoot.localPosition = -(floorStart * arMineScale);
         envRoot.localRotation = Quaternion.identity;
@@ -1071,14 +1079,14 @@ public class MineSimulationManager : MonoBehaviour
         // trainee simply walks from wherever they are into the anchored tunnel.)
         if (arCamera != null)
         {
+            if (arCameraOffset != null) arCameraOffset.localPosition = Vector3.zero;
             // Latch the walk-multiplier origin on the exact pose used to seed basePos, so the
             // first multiplied frame has a delta of 0 and cannot snap the view.
             arWalkOriginLocalPos = arCamera.transform.localPosition;
-            arLastWrittenLocalPos = arWalkOriginLocalPos;
             hasArWalkOrigin = true;
             basePos = WorldToMine(arCamera.transform.position);
         }
-        yaw = markerFwd.sqrMagnitude > 0f ? Mathf.Atan2(markerFwd.x, markerFwd.z) * Mathf.Rad2Deg : yaw;
+        yaw = Mathf.Atan2(anchorFwd.x, anchorFwd.z) * Mathf.Rad2Deg;
 
         Play(clipPass, 0.9f);
         Buzz(Haptic.Confirm);
@@ -1086,13 +1094,56 @@ public class MineSimulationManager : MonoBehaviour
         Debug.Log("[MineSimulationManager] Mine anchored to marker at " + markerPos + " (scale " + arMineScale + ").");
     }
 
+    // Applies (arWalkMultiplier - 1f) horizontal walk amplification to arCameraOffset so
+    // TrackedPoseDriver keeps owning arCamera.transform.localPosition cleanly without fighting.
+    void ApplyARWalkMultiplierAndSync()
+    {
+        if (!arRigBuilt || !arAnchored || arCamera == null || arCameraOffset == null) return;
+
+        if (cageEntered || phase == Phase.Evacuation || phase == Phase.Debrief)
+        {
+            UpdateARTracking();
+            return;
+        }
+
+        Vector3 rawLocal = arCamera.transform.localPosition;
+        if (!hasArWalkOrigin)
+        {
+            if (rawLocal.sqrMagnitude < 0.0001f)
+            {
+                UpdateARTracking();
+                return;
+            }
+            arWalkOriginLocalPos = rawLocal;
+            hasArWalkOrigin = true;
+        }
+
+        Vector3 physicalDelta = rawLocal - arWalkOriginLocalPos;
+        arCameraOffset.localPosition = new Vector3(
+            physicalDelta.x * (arWalkMultiplier - 1f),
+            0f,
+            physicalDelta.z * (arWalkMultiplier - 1f));
+
+        UpdateARTracking();
+    }
+
     // Per-frame: keep basePos in sync with the AR camera pose (in mine-space) while anchored.
     void UpdateARTracking()
     {
         if (!arAnchored || arCamera == null || envRoot == null) return;
 
-        // While the cage/evacuation cinematics drive basePos, don't fight them.
-        if (cageEntered || phase == Phase.Evacuation || phase == Phase.Debrief) return;
+        // While the cage/evacuation cinematics drive basePos, apply cage heightOffset to
+        // arCameraOffset.localPosition.y so the trainee physically rises up the shaft too.
+        if (cageEntered || phase == Phase.Evacuation || phase == Phase.Debrief)
+        {
+            if (arCameraOffset != null && (cageEntered || phase == Phase.Evacuation))
+            {
+                Vector3 lp = arCameraOffset.localPosition;
+                lp.y = heightOffset * arMineScale;
+                arCameraOffset.localPosition = lp;
+            }
+            return;
+        }
 
         // Joystick fallback slides the anchored world smoothly without snapping back.
         if (arWorldDrift.sqrMagnitude > 1e-8f && arAnchor != null)
@@ -1201,11 +1252,11 @@ public class MineSimulationManager : MonoBehaviour
         UnsubscribeAR();
         arImageManager = null;
         arOrigin = null;
+        arCameraOffset = null;
         arCamera = null;
         // The multiplier must re-latch against the raw pose if a rig is ever rebuilt,
         // otherwise the stale origin from the previous rig would offset the whole tunnel.
         hasArWalkOrigin = false;
-        arLastWrittenLocalPos = Vector3.zero;
 
         // Reparent the camera back to wherever it was (usually scene root) and restore identity.
         if (cam != null)
@@ -3094,8 +3145,16 @@ public class MineSimulationManager : MonoBehaviour
             if (arRigBuilt && arAnchored)
             {
                 // Anchored: the world slides under the camera (physical walking already
-                // moves the camera via TrackedPoseDriver); joystick pans the mine instead.
-                arWorldDrift -= delta;
+                // moves the camera via TrackedPoseDriver); joystick pans the mine instead,
+                // clamped to the active phase gates so joystick movement matches classic mode.
+                Vector3 mineDelta = envRoot != null ? envRoot.InverseTransformVector(delta) : delta;
+                Vector3 desiredBase = basePos + mineDelta;
+                Vector3 clampedBase = ClampToWalkable(desiredBase);
+                if (basePos.z > maxZ && mineDelta.z <= 0f) clampedBase.z = desiredBase.z;
+                if (basePos.z < minZ && mineDelta.z >= 0f) clampedBase.z = desiredBase.z;
+                Vector3 allowedMineDelta = clampedBase - basePos;
+                Vector3 allowedWorldDelta = envRoot != null ? envRoot.TransformVector(allowedMineDelta) : allowedMineDelta;
+                arWorldDrift -= allowedWorldDelta;
                 // Keep the slide bounded so the trainee can't push the mine infinitely far.
                 arWorldDrift = Vector3.ClampMagnitude(arWorldDrift, 60f);
                 bobPhase += dt * speed * 3.4f * moveVec.magnitude;
@@ -3352,6 +3411,15 @@ public class MineSimulationManager : MonoBehaviour
                     float d = to.magnitude;
                     if (d < bestD && Vector3.Dot(to.normalized, cam.transform.forward) > 0.35f) { bestD = d; best = i; }
                 }
+            }
+
+            // AR Marker proximity assist: highlight the loose roof slab within 4.5 m horizontally
+            // once the trainee reaches the sounding zone even if the phone is held level.
+            if (best == null && arAnchored && phase == Phase.ShiftWalkIn && !soundingDone &&
+                slabIt != null && slabIt.active && basePos.z >= SoundingGateZ - 0.5f &&
+                Mathf.Abs(basePos.z - SlabZ) <= 4.5f)
+            {
+                best = slabIt;
             }
         }
 
@@ -3659,6 +3727,12 @@ public class MineSimulationManager : MonoBehaviour
     void UpdateTriggers()
     {
         if (debriefOpen) return;
+
+        if (arAnchored && phase == Phase.ShiftWalkIn && !soundingDone && !decisionOpen && !cinematicLock &&
+            basePos.z >= SlabZ - 0.8f)
+        {
+            OnSoundRoof();
+        }
 
         if (phase == Phase.ShiftWalkIn && soundingDone && !caveInStarted && basePos.z >= CaveTriggerZ)
             StartCoroutine(CaveInSequence());
@@ -4661,57 +4735,12 @@ public class MineSimulationManager : MonoBehaviour
     }
 
     // =====================================================================================
-    //  The TrackedPoseDriver owns the camera pose and rewrites camera.transform.localPosition
-    //  with the RAW device pose during InputUpdateType.Dynamic, which Unity documents as
-    //  running BEFORE every MonoBehaviour.Update(). So:
-    //    * reading the camera inside Update() yields the UNMULTIPLIED pose (that was the bug:
-    //      basePos lagged the rendered view and all 5 phase triggers fired at full physical
-    //      walking distance - ~25 m of real walking to reach Phase 2), and
-    //    * the multiplier has to be written here, in LateUpdate(), where the driver has already
-    //      published this frame's pose and no other script moves the camera.
-    //  basePos is therefore re-read immediately afterwards, which keeps the logical tunnel
-    //  position, the rendered camera and the phase triggers (SoundingGateZ, CaveTriggerZ,
-    //  GasTriggerZ, StationZ, XcutZ, ShaftX) all in step.
-    //
     //  1 physical metre walked in (X, Z) advances the camera AND basePos by arWalkMultiplier
-    //  virtual metres (default 3). Y (head height) passes straight through at 1:1.
+    //  virtual metres (default 3) via arCameraOffset. Y (head height) stays 1:1.
     void LateUpdate()
     {
         UpdateAtmosphere(Time.deltaTime);
-
-        // Gate on the live rig rather than the CMVR_UseMarker pref. After a fallback to classic
-        // mode (and before the rig exists) ApplyCamera() drives the camera straight from basePos,
-        // so multiplying that position would desynchronise the view from the triggers by 3x.
-        if (!arRigBuilt || !arAnchored || cam == null) return;
-
-        Vector3 currentLocal = cam.transform.localPosition;
-
-        if (!hasArWalkOrigin)
-        {
-            if (currentLocal.sqrMagnitude < 0.0001f) return;   // device pose not published yet
-            // Anchor the origin on the raw pose: at the origin raw == multiplied, so the very
-            // first multiplied frame is continuous instead of snapping the view.
-            arWalkOriginLocalPos = currentLocal;
-            arLastWrittenLocalPos = currentLocal;
-            hasArWalkOrigin = true;
-        }
-        else if (currentLocal != arLastWrittenLocalPos)
-        {
-            // The transform no longer holds what we last wrote, so the driver published a fresh
-            // raw pose. Scaling it again from the fixed origin is idempotent frame-to-frame and
-            // can never run away; the guard stops us re-scaling our own output if tracking ever
-            // stalls.
-            Vector3 physicalDelta = currentLocal - arWalkOriginLocalPos;
-            Vector3 multiplied = new Vector3(
-                arWalkOriginLocalPos.x + physicalDelta.x * arWalkMultiplier,
-                currentLocal.y,                                  // head height stays 1:1
-                arWalkOriginLocalPos.z + physicalDelta.z * arWalkMultiplier);
-            cam.transform.localPosition = multiplied;
-            arLastWrittenLocalPos = multiplied;
-        }
-
-        // Camera now sits at the multiplied pose - re-derive basePos / yaw / pitch from it.
-        UpdateARTracking();
+        ApplyARWalkMultiplierAndSync();
     }
     // =====================================================================================
     //  EDITOR DEVELOPER PANEL
