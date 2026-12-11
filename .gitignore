@@ -93,3 +93,5 @@ $RECYCLE.BIN/
 *.gcno
 logs/
 !/Assets/MainMenuMineBackground.png
+.vercel
+.env.local
