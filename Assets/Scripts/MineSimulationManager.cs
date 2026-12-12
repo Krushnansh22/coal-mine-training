@@ -1912,15 +1912,12 @@ public class MineSimulationManager : MonoBehaviour
                           Vector3.zero, Quaternion.identity, Vector3.one);
 
         // Two entrance bays expose broken coal beds at cap-lamp height.
-        GameObject ribModel = Resources.Load<GameObject>("Geology/FracturedCoalRib");
-        MeshFilter ribFilter = ribModel != null ? ribModel.GetComponentInChildren<MeshFilter>() : null;
-        if (ribFilter != null)
-        {
-            CmvrCaveKit.Spawn("WestCoalExposure", staticRoot, ribFilter.sharedMesh, mCoal,
-                new Vector3(-2.37f, 0.02f, -7f), Quaternion.identity);
-            CmvrCaveKit.Spawn("EastCoalExposure", staticRoot, ribFilter.sharedMesh, new[] { mCoal },
-                new Vector3(2.36f, 0.02f, -4f), Quaternion.Euler(0f, 180f, 0f), new Vector3(1f, 1.32f, 1f));
-        }
+        CmvrCaveKit.Spawn("WestCoalSeam", staticRoot, CmvrCaveKit.ResourceMesh("Geology/ThinCoalSeam"), mCoal,
+            new Vector3(-2.37f, 0.95f, -7f), Quaternion.Euler(0f, 180f, 0f));
+        CmvrCaveKit.Spawn("EastCoalFace", staticRoot, CmvrCaveKit.ResourceMesh("Geology/FracturedCoalRib"), mCoal,
+            new Vector3(2.36f, 0.02f, -4f), Quaternion.identity);
+        CmvrCaveKit.Spawn("ShedCoalPlates", staticRoot, CmvrCaveKit.ResourceMesh("Geology/FallenCoalPlates"), mCoal,
+            driftTunnel.FloorPoint(-4f - z0, 1.89f), Quaternion.identity);
 
         const float legH = 2.25f;
         float rise = RoofHeight - legH - 0.12f;
@@ -2032,7 +2029,7 @@ public class MineSimulationManager : MonoBehaviour
         // Rough-hewn timber sets across the cross-cut (clear of signage, chevrons and lifeline cones).
         float[] sets = { -16.5f, -13.5f, -10.5f, -7.5f, -4.5f, 4.6f, 7.0f, 9.4f, 11.8f };
         for (int i = 0; i < sets.Length; i++)
-            dresser.TimberSet(new Vector3(sets[i], 0f, XcutZ), Vector3.right, 2.0f, 2.86f, 2.05f, i + 3);
+            dresser.TimberSet(new Vector3(sets[i], 0f, XcutZ), xcutTunnel, 2.0f, 2.86f, 2.05f, i + 3);
 
         // Steel girder over the drift mouth, resting on the corner pillars.
         Box("MouthGirder", staticRoot, new Vector3(0f, RoofHeight - 0.15f, zMin), new Vector3(DriftHalfWidth * 2f + 1.2f, 0.3f, 0.3f), mSteel);
@@ -2088,9 +2085,21 @@ public class MineSimulationManager : MonoBehaviour
         tub.SetParent(staticRoot, false);
         Material tubMat = Lit(new Color(0.3f, 0.32f, 0.34f), texRust, 1f, 0.3f, 0.5f);
         Vector3 centre = new Vector3(0f, 0f, -4.6f);
+        Material wornSteel = Lit(new Color(0.43f, 0.43f, 0.41f), null, 1f, 0.62f, 0.68f);
+        Mesh eye = CmvrCaveKit.ResourceMesh("MineHardware/DrawbarEye");
         Box("TubChassis", tub, centre + Vector3.up * 0.36f, new Vector3(0.86f, 0.18f, 2.12f), mDarkMetal);
         foreach (float side in new[] { -1f, 1f })
         {
+            Box("DrawbarPocket", tub, centre + new Vector3(0f, 0.36f, side * 1.08f), new Vector3(0.26f, 0.16f, 0.24f), mDarkMetal);
+            CmvrCaveKit.Spawn("CouplingEye", tub, eye, wornSteel, centre + new Vector3(0f, 0.36f, side * 1.29f), Quaternion.identity);
+            Rod("FoldedLip", tub, centre + new Vector3(-0.57f, 1.201f, side * 1.116f),
+                centre + new Vector3(0.57f, 1.201f, side * 1.116f), 0.035f, wornSteel);
+            for (int end = -1; end <= 1; end += 2)
+            {
+                Box("AxleBox", tub, centre + new Vector3(side * 0.57f, 0.31f, end * 0.7f), new Vector3(0.13f, 0.16f, 0.20f), mDarkMetal);
+                RockObj("CornerCoalDust", tub, centre + new Vector3(side * 0.44f, 0.42f, end * 1.105f),
+                    new Vector3(0.13f, 0.09f, 0.032f), mCoal, Quaternion.identity, end + 2);
+            }
             Quaternion flare = Quaternion.Euler(0f, 0f, -side * 12f);
             Box("HopperSide", tub, centre + new Vector3(side * 0.52f, 0.78f, 0f),
                 new Vector3(0.045f, 0.82f, 2.2f), tubMat, flare);
@@ -2332,6 +2341,9 @@ public class MineSimulationManager : MonoBehaviour
             Vector3 basePos = p + new Vector3(-0.045f, -0.49f, i * 0.255f);
             Rod("RescuerCanister", staticRoot, basePos, basePos + Vector3.up * 0.54f, 0.20f, canisterMat);
             Rod("CanisterClosure", staticRoot, basePos + Vector3.up * 0.49f, basePos + Vector3.up * 0.55f, 0.214f, mSteel);
+            Box("LidLatch", staticRoot, basePos + new Vector3(-0.105f, 0.47f, 0f), new Vector3(0.027f, 0.105f, 0.066f), lib.boltM);
+            Rod("LatchHinge", staticRoot, basePos + new Vector3(-0.121f, 0.505f, -0.039f),
+                basePos + new Vector3(-0.121f, 0.505f, 0.039f), 0.017f, lib.brassM);
             Box("BeltClip", staticRoot, basePos + new Vector3(-0.102f, 0.29f, 0f), new Vector3(0.018f, 0.18f, 0.055f), mDarkMetal);
         }
         Box("CabinetHandle", root, p + new Vector3(-0.21f, 0.05f, 0.43f), new Vector3(0.03f, 0.22f, 0.04f), mDarkMetal);
@@ -2475,7 +2487,25 @@ public class MineSimulationManager : MonoBehaviour
             Box("RailS", cage, c + new Vector3(0f, y, -hz), new Vector3(hx * 2f, 0.04f, 0.04f), cageMat);
             Box("RailBack", cage, c + new Vector3(hx, y, 0f), new Vector3(0.04f, 0.04f, hz * 2f), cageMat);
         }
-        Box("HandGrip", cage, c + new Vector3(hx - 0.1f, 1.45f, 0f), new Vector3(0.05f, 0.05f, hz * 1.6f), mYellow);
+        Material rubbed = Lit(new Color(0.44f, 0.45f, 0.43f), null, 1f, 0.69f, 0.72f);
+        Rod("HandGrip", cage, c + new Vector3(hx - 0.12f, 1.45f, -hz * 0.78f),
+            c + new Vector3(hx - 0.12f, 1.45f, hz * 0.78f), 0.052f, rubbed);
+        Box("BoardingSill", cage, c + new Vector3(-hx + 0.06f, 0.124f, 0f),
+            new Vector3(0.11f, 0.012f, hz * 1.92f), rubbed);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Rod("GripBracket", cage, c + new Vector3(hx, 1.45f, side * hz * 0.72f),
+                c + new Vector3(hx - 0.12f, 1.45f, side * hz * 0.72f), 0.034f, cageMat);
+            foreach (float level in new[] { 0.22f, h - 0.22f })
+            {
+                float guideOffset = XcutHalfDepth - 0.12f;
+                Box("GuideShoeArm", cage, c + new Vector3(0f, level, side * (hz + guideOffset) * 0.5f),
+                    new Vector3(0.14f, 0.12f, guideOffset - hz), cageMat);
+                foreach (float cheek in new[] { -0.087f, 0.087f })
+                    Box("GuideShoeCheek", cage, c + new Vector3(cheek, level, side * guideOffset),
+                        new Vector3(0.042f, 0.24f, 0.12f), mDarkMetal);
+            }
+        }
         Sign("CagePlate", cage, c + new Vector3(hx - 0.04f, 2.2f, 0f), Quaternion.Euler(0f, 90f, 0f), new Vector2(1.3f, 0.35f),
              new Color(0.9f, 0.7f, 0.05f), Color.black, "MAX 12 PERSONS  -  HOLD GRIP", 0.95f);
         Rod("HoistRope", cage, c + new Vector3(0f, h + 0.55f, 0f), c + new Vector3(0f, 44f, 0f), 0.06f, mDarkMetal);
@@ -2485,6 +2515,12 @@ public class MineSimulationManager : MonoBehaviour
         cageGate.SetParent(cage, false);
         cageGate.position = c + new Vector3(-hx, GateRaisedY, 0f);
         Vector3 g = cageGate.position;
+        foreach (float side in new[] { -1f, 1f })
+            foreach (float level in new[] { -0.9f, 0.9f })
+            {
+                Vector3 hub = g + new Vector3(0f, level, side * (hz - 0.055f));
+                Rod("GateRoller", cageGate, hub - Vector3.right * 0.04f, hub + Vector3.right * 0.04f, 0.13f, rubbed);
+            }
         for (float z = -hz + 0.12f; z < hz; z += 0.2f)
             Box("GateBar", cageGate, g + new Vector3(0f, 0f, z), new Vector3(0.025f, 2.1f, 0.025f), mYellow, Quaternion.Euler(18f, 0f, 0f));
         for (float z = -hz + 0.12f; z < hz; z += 0.2f)
@@ -5244,6 +5280,11 @@ internal static class CmvrCaveKit
         public Material[] Shell() { return new[] { shellFloor, shellWet, shellRib, shellRoof }; }
     }
 
+    public static Mesh ResourceMesh(string path)
+    {
+        return Resources.Load<GameObject>(path).GetComponentInChildren<MeshFilter>().sharedMesh;
+    }
+
     public static Surface LoadGeology(string name)
     {
         string path = "Geology/" + name;
@@ -6310,6 +6351,8 @@ internal static class CmvrCaveKit
         readonly Mesh[] sleepers = new Mesh[3];
         readonly Mesh[] posts = new Mesh[3];
         readonly Mesh wedge;
+        readonly Mesh endCut;
+        readonly Material endGrain;
         readonly Dictionary<int, Mesh> caps = new Dictionary<int, Mesh>();
         readonly Material dialM, needleM;
 
@@ -6318,6 +6361,11 @@ internal static class CmvrCaveKit
             this.track = track;
             L = lib;
             root = staticRoot;
+            endCut = ResourceMesh("MineHardware/TimberCut");
+            endGrain = Track(track, new Material(lib.timberM));
+            endGrain.mainTexture = Resources.Load<Texture2D>("MineHardware/WoodEndGrain");
+            endGrain.mainTextureScale = Vector2.one;
+            endGrain.DisableKeyword("_NORMALMAP");
             MeshBuilder b = new MeshBuilder(1);
             Vector2[] sq = { new Vector2(-0.5f, -0.5f), new Vector2(0.5f, -0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.5f, 0.5f) };
             Sweep(b, 0, sq, true, new List<Vector3> { new Vector3(0f, 0f, -0.5f), new Vector3(0f, 0f, 0.5f) }, Vector3.up, false, true, Color.white);
@@ -6499,9 +6547,9 @@ internal static class CmvrCaveKit
         }
 
         // Rough-hewn timber set: two notched props, a cap piece and hardwood crown wedges.
-        public void TimberSet(Vector3 centre, Vector3 tunnelAxis, float halfSpan, float postH, float capHalfLen, int seed)
+        public void TimberSet(Vector3 centre, Tunnel tunnel, float halfSpan, float postH, float capHalfLen, int seed)
         {
-            Vector3 ax = tunnelAxis.normalized;
+            Vector3 ax = tunnel.axis.normalized;
             Vector3 right = Vector3.Cross(Vector3.up, ax).normalized;
             for (int s = -1; s <= 1; s += 2)
             {
@@ -6510,7 +6558,7 @@ internal static class CmvrCaveKit
                 Spawn("TimberProp", root, posts[Mathf.Abs(seed + s) % 3], new[] { L.timberM }, centre + right * (s * halfSpan), lean, new Vector3(1f, postH / 2.9f, 1f));
                 Box("PropFootBlock", centre + right * (s * halfSpan) + Vector3.up * 0.04f, Quaternion.LookRotation(ax, Vector3.up), new Vector3(0.3f, 0.08f, 0.3f), L.timberM);
             }
-            int key = Mathf.RoundToInt(capHalfLen * 100f);
+            int key = Mathf.RoundToInt(capHalfLen * 100f) * 3 + Mathf.Abs(seed % 3);
             Mesh capMesh;
             if (!caps.TryGetValue(key, out capMesh))
             {
@@ -6519,9 +6567,26 @@ internal static class CmvrCaveKit
             }
             float capY = postH + 0.1f;
             Spawn("TimberCap", root, capMesh, new[] { L.timberM }, centre - right * capHalfLen + Vector3.up * capY, Quaternion.FromToRotation(Vector3.up, right), Vector3.one);
-            for (int s = -1; s <= 1; s += 2)
-                Spawn("CrownWedge", root, wedge, new[] { L.timberM }, centre + right * (s * capHalfLen * 0.45f) + Vector3.up * (capY + 0.1f) - ax * 0.16f,
-                      Quaternion.LookRotation(ax, Vector3.up), Vector3.one);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 end = centre + right * (side * (capHalfLen + 0.002f)) + Vector3.up * capY;
+                Spawn("SawnCapEnd", root, endCut, new[] { endGrain }, end,
+                    Quaternion.LookRotation(side * right, Vector3.up) * Quaternion.Euler(0f, 0f, seed * 23f), Vector3.one);
+            }
+            float along = Vector3.Dot(centre - tunnel.origin, ax);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float lateral = side * capHalfLen * 0.58f;
+                Vector3 seat = centre + right * lateral + Vector3.up * (capY + 0.10f);
+                float gap = Mathf.Max(0.025f, tunnel.RoofPoint(along, lateral).y - seat.y);
+                float wedgeHeight = Mathf.Min(0.15f, gap);
+                float packing = gap - wedgeHeight;
+                if (packing > 0.01f)
+                    Box("CrownPacking", seat + Vector3.up * (packing * 0.5f), Quaternion.LookRotation(ax),
+                        new Vector3(0.24f, packing, 0.34f), L.timberM);
+                Spawn("CrownWedge", root, wedge, new[] { L.timberM }, seat + Vector3.up * packing - ax * 0.16f,
+                    Quaternion.LookRotation(ax), new Vector3(1.4f, wedgeHeight / 0.16f, 1f));
+            }
         }
 
         public Mesh PostMesh(int i) { return posts[Mathf.Abs(i) % 3]; }

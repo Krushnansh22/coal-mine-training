@@ -373,6 +373,7 @@ public class ImageTargetHandler : MonoBehaviour
     }
 
     Material coalSampleMaterial;
+    readonly Dictionary<(Color, float), Material> detectorFinishes = new Dictionary<(Color, float), Material>();
 
     void AddStrataSample(GameObject panel)
     {
@@ -389,6 +390,7 @@ public class ImageTargetHandler : MonoBehaviour
     void OnDestroy()
     {
         if (coalSampleMaterial != null) Destroy(coalSampleMaterial);
+        foreach (Material finish in detectorFinishes.Values) Destroy(finish);
     }
 
     void SpawnFor(ARTrackedImage img, string key)
@@ -499,18 +501,30 @@ public class ImageTargetHandler : MonoBehaviour
     {
         GameObject root = new GameObject(rootName);
 
-        GameObject body = Part(root, "Body", PrimitiveType.Cube, Vector3.zero, new Vector3(0.08f, 0.12f, 0.04f), new Color(0.95f, 0.75f, 0.1f), 0.2f);
-        Part(root, "SensorGrill", PrimitiveType.Cube, new Vector3(0f, 0.07f, 0f), new Vector3(0.06f, 0.025f, 0.035f), new Color(0.15f, 0.15f, 0.15f), 0.1f);
-        Part(root, "LCDScreen", PrimitiveType.Cube, new Vector3(0f, 0.015f, -0.021f), new Vector3(0.055f, 0.045f, 0.005f), new Color(0.03f, 0.16f, 0.2f), 0.8f);
-        GameObject led = Part(root, "StatusLED", PrimitiveType.Sphere, new Vector3(0.025f, 0.047f, -0.022f), new Vector3(0.012f, 0.012f, 0.012f), Color.green, 1.5f);
+        Material casing = MakeMaterial(new Color(0.94f, 0.64f, 0.055f), 0f);
+        Material rubber = MakeMaterial(new Color(0.075f, 0.08f, 0.08f), 0f);
+        Material probe = MakeMaterial(new Color(0.58f, 0.58f, 0.54f), 0f);
+        if (probe.HasProperty("_Metallic")) probe.SetFloat("_Metallic", 0.75f);
+        CmvrCaveKit.Spawn("MouldedHousing", root.transform, CmvrCaveKit.ResourceMesh("MineHardware/DetectorHousing"),
+            casing, Vector3.zero, Quaternion.identity);
+        CmvrCaveKit.Spawn("ProbeNeck", root.transform, CmvrCaveKit.ResourceMesh("MineHardware/FlexibleProbe"),
+            probe, Vector3.zero, Quaternion.identity);
+        Part(root, "ProbeTip", PrimitiveType.Sphere, new Vector3(-0.093f, 0.005f, 0f),
+            new Vector3(0.011f, 0.025f, 0.011f), new Color(0.05f, 0.053f, 0.055f), 0f);
+        Part(root, "LCDBezel", PrimitiveType.Cube, new Vector3(0f, 0.032f, -0.020f),
+            new Vector3(0.057f, 0.053f, 0.005f), new Color(0.06f, 0.065f, 0.065f), 0f);
+        Part(root, "LCDScreen", PrimitiveType.Cube, new Vector3(0f, 0.032f, -0.023f),
+            new Vector3(0.051f, 0.043f, 0.003f), new Color(0.03f, 0.16f, 0.2f), 0.45f);
+        GameObject led = Part(root, "StatusLED", PrimitiveType.Sphere, new Vector3(0.026f, 0.056f, -0.021f),
+            new Vector3(0.007f, 0.007f, 0.006f), Color.green, 1.5f);
         s.ledMat = led.GetComponent<Renderer>().sharedMaterial;
-        Part(root, "Button", PrimitiveType.Cylinder, new Vector3(0f, -0.045f, -0.021f), new Vector3(0.02f, 0.004f, 0.02f), new Color(0.15f, 0.15f, 0.15f), 0f)
-            .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        CmvrCaveKit.Spawn("TriangularKey", root.transform, CmvrCaveKit.ResourceMesh("MineHardware/DetectorKey"),
+            rubber, new Vector3(0f, -0.009f, -0.019f), Quaternion.identity);
 
         // Live LCD readout
         GameObject lcdGo = new GameObject("LCDText");
         lcdGo.transform.SetParent(root.transform, false);
-        lcdGo.transform.localPosition = new Vector3(0f, 0.015f, -0.0245f);
+        lcdGo.transform.localPosition = new Vector3(0f, 0.032f, -0.025f);
         s.lcd = lcdGo.AddComponent<TextMeshPro>();
         s.lcd.rectTransform.sizeDelta = new Vector2(0.052f, 0.042f);
         s.lcd.enableAutoSizing = true;
@@ -523,7 +537,7 @@ public class ImageTargetHandler : MonoBehaviour
         // Hint floating above
         GameObject hintGo = new GameObject("Hint");
         hintGo.transform.SetParent(root.transform, false);
-        hintGo.transform.localPosition = new Vector3(0f, 0.105f, 0f);
+        hintGo.transform.localPosition = new Vector3(0f, 0.128f, 0f);
         TextMeshPro hint = hintGo.AddComponent<TextMeshPro>();
         hint.rectTransform.sizeDelta = new Vector2(0.16f, 0.03f);
         hint.enableAutoSizing = true;
@@ -537,8 +551,8 @@ public class ImageTargetHandler : MonoBehaviour
         // One box collider on the root gives reliable taps
         foreach (Collider c in root.GetComponentsInChildren<Collider>()) Destroy(c);
         BoxCollider box = root.AddComponent<BoxCollider>();
-        box.center = new Vector3(0f, 0.02f, 0f);
-        box.size = new Vector3(0.12f, 0.2f, 0.08f);
+        box.center = new Vector3(-0.032f, 0.014f, 0f);
+        box.size = new Vector3(0.14f, 0.19f, 0.055f);
         return root;
     }
 
@@ -555,6 +569,7 @@ public class ImageTargetHandler : MonoBehaviour
 
     Material MakeMaterial(Color color, float emission)
     {
+        if (detectorFinishes.TryGetValue((color, emission), out Material finish)) return finish;
         // If pink in the APK: add the URP Lit shader to Project Settings > Graphics > Always Included Shaders.
         Shader shader = Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null) shader = Shader.Find("Universal Render Pipeline/Simple Lit");
@@ -568,6 +583,7 @@ public class ImageTargetHandler : MonoBehaviour
             mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", color * emission);
         }
+        detectorFinishes.Add((color, emission), mat);
         return mat;
     }
 

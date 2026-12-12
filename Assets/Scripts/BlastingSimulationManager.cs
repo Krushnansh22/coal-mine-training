@@ -494,7 +494,7 @@ public class BlastingSimulationManager : MonoBehaviour
         int setIdx = 0;
         for (float z = -12f; z <= 12f; z += 4f, setIdx++)
         {
-            dresser.TimberSet(new Vector3(0f, 0f, z), Vector3.forward, 1.95f, 2.72f, 2.2f, setIdx);
+            dresser.TimberSet(new Vector3(0f, 0f, z), gallery, 1.95f, 2.72f, 2.2f, setIdx);
             if (z + 4f <= 12f) CmvrCaveKit.Spawn("WeldMeshLagging", statics, lagging, lib.galvMesh, new Vector3(0f, 0f, z), Quaternion.identity);
             float a = z + 2f - gallery.origin.z;
             if (z + 2f < 14f)
@@ -578,8 +578,9 @@ public class BlastingSimulationManager : MonoBehaviour
 
     void DressGalleryGeology(Transform statics)
     {
-        var rockBed = Resources.Load<GameObject>("Geology/FracturedCoalRib");
-        Mesh seam = rockBed.GetComponentInChildren<MeshFilter>().sharedMesh;
+        Mesh fault = CmvrCaveKit.ResourceMesh("Geology/FracturedCoalRib");
+        Mesh seam = CmvrCaveKit.ResourceMesh("Geology/ThinCoalSeam");
+        Mesh plates = CmvrCaveKit.ResourceMesh("Geology/FallenCoalPlates");
         Mesh chip = CmvrCaveKit.Rock(runtimeAssets, 803, 3);
         for (int bay = 0; bay < 6; bay++)
         {
@@ -589,10 +590,13 @@ public class BlastingSimulationManager : MonoBehaviour
             Vector3 anchor = gallery.RibPoint(along, side, 1.1f);
             // Raise the beds on the service side above the air line.
             anchor.y = side < 0 ? 0.77f : 0.04f;
-            CmvrCaveKit.Spawn("ExposedCoalBed", statics, seam, new[] { lib.coalM }, anchor,
-                Quaternion.Euler(0f, side < 0 ? 0f : 180f, side * (bay - 2)),
+            CmvrCaveKit.Spawn("ExposedCoalBed", statics, side < 0 ? seam : fault, new[] { lib.coalM }, anchor,
+                Quaternion.Euler(0f, side < 0 ? 180f : 0f, side * (bay - 2)),
                 new Vector3(0.85f, 0.62f + 0.13f * (bay % 4), 0.76f + 0.08f * (bay % 3)));
 
+            if (bay % 2 == 0)
+                CmvrCaveKit.Spawn("SlumpedPlates", statics, plates, lib.coalM,
+                    gallery.FloorPoint(along, side * 1.96f), Quaternion.identity);
             for (int j = 0; j < 5; j++)
             {
                 float offset = (j - 2) * 0.31f;
