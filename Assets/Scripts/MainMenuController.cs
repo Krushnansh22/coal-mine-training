@@ -488,13 +488,13 @@ public class MainMenuController : MonoBehaviour
 
         Image amber = NewImage("AmbientAmber", back, glowSprite, WithA(ColAmber, 0.07f));
         Fixed(amber.rectTransform, new Vector2(0f, 1f), new Vector2(0.5f, 0.5f), new Vector2(60f, -240f), new Vector2(1300f, 1300f));
-        Image cyan = NewImage("AmbientCyan", back, glowSprite, WithA(ColCyan, 0.08f));
+        Image cyan = NewImage("AmbientCyan", back, glowSprite, WithA(ColCyan, backgroundTexture != null ? 0.018f : 0.08f));
         Fixed(cyan.rectTransform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-40f, 420f), new Vector2(1400f, 1400f));
 
         if (showBlueprintGrid && contourTex != null)
             contourLayer = Layer("RadarContours", back, contourTex, new Color(0.22f, 0.74f, 0.97f, backgroundTexture != null ? 0.028f : 0.075f));
-        dustFar = Layer("DustFar", back, dustTex, new Color(0.85f, 0.90f, 1f, 0.22f));
-        dustNear = Layer("DustNear", back, dustTex, new Color(1f, 0.93f, 0.80f, 0.30f));
+        dustFar = Layer("DustFar", back, dustTex, new Color(0.88f, 0.79f, 0.68f, 0.16f));
+        dustNear = Layer("DustNear", back, dustTex, new Color(1f, 0.91f, 0.75f, 0.21f));
 
         FitBackground();
     }

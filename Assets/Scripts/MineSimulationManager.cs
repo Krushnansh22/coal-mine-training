@@ -16,14 +16,14 @@
 //     colours (crevices, floor/rib corners, roof shoulders down to 0.25 / 0.25 / 0.28).
 //   - Every rock, coal, timber, steel, gravel, ballast, duct and pipe material now carries a
 //     procedural normal map (_BumpMap, _NORMALMAP, _BumpScale 1.4) and a metallic/smoothness
-//     map (_MetallicGlossMap). All generated in C#; no texture assets.
+//     map (_MetallicGlossMap). Coal and shale use bundled texture sets.
 //   - Props: chamfered steel I-beam arches with fish-plate splices and crown wedges, weld-mesh
 //     roof lagging, rock bolts with plates, rough-hewn notched timber sets with wedges in the
 //     cross-cut, displaced rock boulders, swept rails on rough sleepers in crushed-stone ballast
 //     with fishplates, corrugated vent duct with collars and straps, flanged air/water mains
 //     with pressure gauges and isolation valves, sagging armoured cable on porcelain
 //     insulators, reflective 10 m / 20 m / 30 m / 40 m distance boards.
-//   - Atmosphere: 2700 K tungsten bulkhead lamps with additive light cones + halos, beacon and
+//   - Atmosphere: 2700 K tungsten bulkhead lamps with soft halos, beacon and
 //     station halos that follow the live strobe/flicker, floating coal-dust motes in the
 //     cap-lamp beam, ExponentialSquared fog, tri-light ambient, a dim warm reflection cubemap,
 //     and a 5500 K LED cap lamp that lags/sways like a helmet-mounted lamp (Quaternion.Slerp).
@@ -44,9 +44,8 @@
 //     DGMS Competency Assessment Certificate with PASS/FAIL stamp, [PASS]/[FAIL] badges and
 //     a cloud/offline sync pill.
 //
-//  ZERO-ASSET ARCHITECTURE
-//  Every mesh, material, texture, light, particle system, sound and UI element in this
-//  drill is generated in code at runtime. Drop this component on an empty GameObject in
+//  ENVIRONMENT ARCHITECTURE
+//  The drill assembles procedural tunnels and equipment with bundled geology and hardware assets. Drop this component on an empty GameObject in
 //  an empty scene and press Play.
 //
 //  DRILL FLOW (DGMS emergency evacuation, 4 scored competency checks)
@@ -96,7 +95,7 @@
 //  are in Project Settings > Graphics > Always Included Shaders (or used by any material in
 //  the build). For the full v6 look also include "Universal Render Pipeline/Particles/Lit"
 //  (vertex-colour AO on the cave shell) and "Universal Render Pipeline/Particles/Unlit"
-//  (additive light cones, halos, dust motes). Without them the code falls back to URP Lit /
+//  (additive halos and dust motes). Without them the code falls back to URP Lit /
 //  Sprites/Default automatically - it still runs, just without baked AO and additive glow. TextMesh Pro Essentials must be imported (default font asset).
 //  For the AR marker mode, enable ARCore in XR Plug-in Management and add the URP
 //  "ARBackgroundRendererFeature" to your Universal Renderer so the camera feed is drawn.
@@ -1285,7 +1284,7 @@ public class MineSimulationManager : MonoBehaviour
     }
 
     // =====================================================================================
-    //  PROCEDURAL TEXTURES (tileable value-noise fBm, no texture assets)
+    //  PROCEDURAL TEXTURES (procedural materials and imported geology)
     // =====================================================================================
     static float Hash(int x, int y, int seed)
     {
@@ -1843,6 +1842,8 @@ public class MineSimulationManager : MonoBehaviour
 
         BuildDrift();
         BuildCrossCut();
+        DressRibToes(driftTunnel);
+        DressRibToes(xcutTunnel);
         BuildServices();
         BuildStartArea();
         BuildSoundingStation();
@@ -1886,7 +1887,7 @@ public class MineSimulationManager : MonoBehaviour
     // Intake drift: one continuous vertex-displaced shell (coal ribs with strata ledges, wet
     // gravel floor with a drainage channel, arched shale roof, coal end face), chamfered steel
     // I-beam arches with fish-plate splices and crown wedges, weld-mesh lagging, rock bolts,
-    // the haulage track on ballast and 2700 K bulkhead lamps with light cones and halos.
+    // the haulage track on ballast and 2700 K bulkhead lamps with soft halos.
     void BuildDrift()
     {
         float len = DriftEndZ - DriftStartZ;
@@ -1958,13 +1959,35 @@ public class MineSimulationManager : MonoBehaviour
         for (float z = DriftStartZ + 3f; z <= DriftEndZ - 1f; z += 6f) BuildRoofLamp(new Vector3(0.9f, 3.04f, z));
     }
 
+    void DressRibToes(CmvrCaveKit.Tunnel tunnel)
+    {
+        // Small fans of split shale accumulate against the ribs, outside the walking route.
+        for (int pocket = 0; pocket * 3.7f + 3f < tunnel.length; pocket++)
+        {
+            float along = 2f + pocket * 3.7f + Hash(pocket, 0, tunnel.seed);
+            int side = Hash(pocket, 1, tunnel.seed) < 0.5f ? -1 : 1;
+            if (tunnel.InOpening(side, along, 1f)) continue;
+            for (int chip = 0; chip < 4; chip++)
+            {
+                int key = pocket * 4 + chip;
+                float spread = Hash(key, 2, tunnel.seed);
+                float lateral = side * (tunnel.halfWidth - 0.12f - 0.36f * spread);
+                float width = Mathf.Lerp(0.33f, 0.10f, spread);
+                Vector3 ground = tunnel.FloorPoint(along + Hash(key, 3, tunnel.seed) - 0.5f, lateral);
+                RockObj("RibSpall", staticRoot, ground + Vector3.up * (width * 0.09f),
+                    new Vector3(width, width * 0.38f, width * 1.4f), chip == 0 ? mCoal : mRoof,
+                    Quaternion.Euler(6f, Hash(key, 4, tunnel.seed) * 180f, side * 9f), key);
+            }
+        }
+    }
+
     void BuildRoofLamp(Vector3 pos)
     {
         Material lens = Glow(new Color(1f, 0.86f, 0.6f));
         lampLensMats.Add(lens);
         Light l = PointLight("RoofLight", envRoot, pos + Vector3.down * 0.2f, TungstenWarm, 9.5f, 1.8f);
         roofLights.Add(l);
-        dresser.Lamp(envRoot, pos, 3.26f, lens, l, TungstenWarm, glows, 0.028f, 0.38f);
+        dresser.Lamp(envRoot, pos, 3.26f, lens, l, TungstenWarm, glows, 0.38f);
     }
 
     // T-junction cross-cut: displaced shell along +X (coal face at the left end, open to the
@@ -4849,10 +4872,10 @@ public class MineSimulationManager : MonoBehaviour
 }
 
 // =====================================================================================
-//  CmvrCaveKit (v6) - shared zero-asset underground architecture toolkit
+//  CmvrCaveKit (v6) - shared underground architecture toolkit
 //  Used by MineSimulationManager (Scenario 01) and BlastingSimulationManager (Scenario 02).
 //
-//  Everything here is generated at runtime and handed back through a caller-owned
+//  Runtime-generated assets are handed back through a caller-owned
 //  List<UnityEngine.Object>, so each scene destroys exactly what it created in OnDestroy():
 //   - Tileable PBR surface sets: albedo + tangent-space normal map (_BumpMap) +
 //     metallic/smoothness map (_MetallicGlossMap) for coal, shale, gravel, timber,
@@ -4863,8 +4886,7 @@ public class MineSimulationManager : MonoBehaviour
 //     arched fractured roof) with recalculated normals + tangents and baked vertex-colour
 //     ambient occlusion in four sub-meshes: dry floor, wet floor, coal rib, roof rock.
 //   - Swept meshes: chamfered steel I-beam arches, rough-hewn timber, rails, pipes,
-//     sagging armoured cable, hand wheels; displaced rock blobs; wedges; additive light
-//     cones and halo billboards.
+//     sagging armoured cable, hand wheels; displaced rock blobs; wedges and halo billboards.
 // =====================================================================================
 internal static class CmvrCaveKit
 {
@@ -5148,7 +5170,7 @@ internal static class CmvrCaveKit
         m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
     }
 
-    // Additive soft glow (light cones, halos, dust motes). Falls back to the always-present
+    // Additive soft glow (halos and dust motes). Falls back to the always-present
     // Sprites/Default (alpha blended) if the URP particle shader was stripped from the build.
     public static Material Additive(List<UnityEngine.Object> track, string name, Texture tex, Color c)
     {
@@ -5222,41 +5244,23 @@ internal static class CmvrCaveKit
         public Material[] Shell() { return new[] { shellFloor, shellWet, shellRib, shellRoof }; }
     }
 
+    public static Surface LoadGeology(string name)
+    {
+        string path = "Geology/" + name;
+        return new Surface {
+            name = name,
+            albedo = Resources.Load<Texture2D>(path + "Color"),
+            normal = Resources.Load<Texture2D>(path + "Normal"),
+            mask = Resources.Load<Texture2D>(path + "Mask")
+        };
+    }
+
     public static Library BuildLibrary(List<UnityEngine.Object> track)
     {
         Library L = new Library();
 
-        // Coal rib: blue-black, bedding planes along V, vertical cleat fractures, anthracite glints.
-        L.coal = MakeSurface(track, "Coal", 256, 6f, (float u, float v, int x, int y, out float h, out Color c, out float sm, out float me) =>
-        {
-            float n = TileFbm(u, v, 4, 5, 11);
-            float warp = TileFbm(u, v, 2, 2, 19);
-            float bed = Mathf.Abs(Mathf.Sin((v * 9f + warp * 1.4f) * Mathf.PI));
-            float cu = u * 7f + (TileFbm(u, v, 4, 2, 23) - 0.5f) * 0.8f;
-            float cleat = 1f - Mathf.SmoothStep(0f, 0.05f, Mathf.Abs(cu - Mathf.Round(cu)));
-            h = n * 0.65f + Mathf.SmoothStep(0f, 0.35f, bed) * 0.25f - cleat * 0.35f;
-            float glint = Hash(x, y, 0, 77) > 0.985f ? 1f : 0f;
-            float b = 0.05f + n * 0.075f + (1f - bed) * 0.015f - cleat * 0.03f + glint * 0.12f;
-            c = new Color(b * 0.92f, b * 0.95f, b * 1.08f, 1f);
-            sm = Mathf.Clamp01(0.5f + n * 0.3f + glint * 0.5f);
-            me = 0f;
-        });
-
-        // Roof shale / sandstone: stepped bedding lips, hairline fractures, grey-brown.
-        L.rock = MakeSurface(track, "Shale", 256, 5f, (float u, float v, int x, int y, out float h, out Color c, out float sm, out float me) =>
-        {
-            float n = TileFbm(u, v, 4, 5, 23);
-            float f = TileFbm(u, v, 8, 3, 5);
-            float layers = v * 6f + (n - 0.5f) * 0.6f;
-            float lf = layers - Mathf.Floor(layers);
-            float lip = Mathf.SmoothStep(0.86f, 1f, lf);
-            float crack = 1f - Mathf.SmoothStep(0f, 0.02f, Mathf.Abs(f - 0.5f));
-            h = n * 0.55f + lf * 0.25f - lip * 0.25f - crack * 0.3f;
-            float b = 0.13f + n * 0.15f + lf * 0.03f - crack * 0.06f;
-            c = new Color(b * 1.05f, b, b * 0.9f, 1f);
-            sm = 0.4f + n * 0.4f;
-            me = 0f;
-        });
+        L.coal = LoadGeology("BandedCoal");
+        L.rock = LoadGeology("RoofShale");
 
         // Floor: rounded gravel in coal-dust mud. Crevices hold moisture (higher smoothness).
         L.gravel = MakeSurface(track, "Gravel", 256, 7f, (float u, float v, int x, int y, out float h, out Color c, out float sm, out float me) =>
@@ -5264,8 +5268,8 @@ internal static class CmvrCaveKit
             float cell, cell2;
             float d = Worley(u, v, 22, 41, out cell);
             float d2 = Worley(u, v, 47, 43, out cell2);
-            float stone = 1f - Mathf.SmoothStep(0.15f, 0.62f, d);
-            float small = 1f - Mathf.SmoothStep(0.1f, 0.5f, d2);
+            float stone = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.62f, d));
+            float small = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.1f, 0.5f, d2));
             float mud = TileFbm(u, v, 3, 3, 9);
             h = stone * 0.6f + small * 0.25f + mud * 0.15f;
             float tone = 0.55f + cell * 0.6f;
@@ -5556,11 +5560,13 @@ internal static class CmvrCaveKit
         {
             float big = Fbm3(p * 0.33f, 3, seed);
             float warp = (Fbm3(p * 0.9f, 2, seed + 5) - 0.5f) * 0.3f;
-            float bandF = (y + warp) / strataBand;
+            // Bedding dips gradually along the roadway and steps at irregular joints.
+            float dip = Fbm3(new Vector3(p.x, 0f, p.z) * 0.16f, 2, seed + 73);
+            float bandF = (y + warp + 0.58f * dip) / strataBand;
             int band = Mathf.FloorToInt(bandF);
             float frac = bandF - band;
             float a = Hash01(band, 7, seed), b = Hash01(band + 1, 7, seed);
-            float ledge = Mathf.Lerp(a, b, Mathf.SmoothStep(0.8f, 1f, frac)) * (0.55f + 0.45f * Fbm3(p * 0.45f, 2, seed + 9));
+            float ledge = Mathf.Lerp(a, b, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.73f, 0.97f, frac))) * (0.55f + 0.45f * Fbm3(p * 0.45f, 2, seed + 9));
             float fine = Fbm3(p * 2.4f, 2, seed + 11);
             return Mathf.Clamp01(big * 0.48f + ledge * 0.34f + fine * 0.18f);
         }
@@ -5570,7 +5576,8 @@ internal static class CmvrCaveKit
             float r = Fbm3(p * 0.45f, 3, seed + 17) * 0.6f + Fbm3(p * 1.8f, 2, seed + 19) * 0.4f;
             // Slabby fracture: quantise softly into plates.
             float q = Mathf.Floor(r * 5f) / 5f;
-            return Mathf.Clamp01(Mathf.Lerp(r, q, 0.45f));
+            float joint = Mathf.Abs(Fbm3(new Vector3(p.x * 0.95f, 0f, p.z * 0.52f), 2, seed + 79) - 0.5f);
+            return Mathf.Clamp01(Mathf.Lerp(r, q, 0.6f) + 0.18f * (1f - Mathf.InverseLerp(0.015f, 0.11f, joint)));
         }
 
         float FloorY(float along, float lat, out float wetness)
@@ -5587,7 +5594,7 @@ internal static class CmvrCaveKit
             if (!float.IsNaN(drainOffset))
             {
                 float dd = Mathf.Abs(lat - drainOffset);
-                float ch = 1f - Mathf.SmoothStep(0.08f, 0.22f, dd);
+                float ch = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.22f, dd));
                 y -= 0.07f * ch;
                 wetness = Mathf.Max(wetness, ch);
             }
@@ -5627,6 +5634,12 @@ internal static class CmvrCaveKit
         }
 
         // Analytic surface probes for prop placement (rock bolts, cable brackets, wedges).
+        public Vector3 FloorPoint(float along, float lateral)
+        {
+            Frame();
+            return P(along, lateral, FloorY(along, lateral, out _));
+        }
+
         public Vector3 RibPoint(float along, int side, float y)
         {
             Frame();
@@ -5709,14 +5722,16 @@ internal static class CmvrCaveKit
                 {
                     float yb = (float)k / (NW - 1);
                     float ao = Mathf.Lerp(0.5f, 1f, Mathf.SmoothStep(0f, 1f, yb / 0.3f)) * Mathf.Lerp(0.72f, 1f, Mathf.SmoothStep(0f, 1f, (1f - yb) / 0.2f));
+                    float dipR = 0.32f * Mathf.Sin(s * 0.53f + seed) + 0.14f * Mathf.Sin(s * 1.23f);
+                    float dipL = 0.24f * Mathf.Sin(s * 0.43f - seed) + 0.17f * Mathf.Sin(s * 0.87f);
                     float aoR = ao * Mathf.Lerp(1f, 0.5f, Mathf.Pow(ribRr[k], 1.6f));
-                    idx[i, oR + k] = b.Vert(ribR[k], new Vector2(s, ribR[k].y), Color.Lerp(AoDeep, Color.white, aoR));
+                    idx[i, oR + k] = b.Vert(ribR[k], new Vector2(s * 0.79f, ribR[k].y + dipR), Color.Lerp(AoDeep, Color.white, aoR));
                     pos[i, oR + k] = ribR[k];
                     int kl = NW - 1 - k;
                     float aoL = Mathf.Lerp(0.5f, 1f, Mathf.SmoothStep(0f, 1f, ((float)kl / (NW - 1)) / 0.3f))
                               * Mathf.Lerp(0.72f, 1f, Mathf.SmoothStep(0f, 1f, (1f - (float)kl / (NW - 1)) / 0.2f))
                               * Mathf.Lerp(1f, 0.5f, Mathf.Pow(ribLr[kl], 1.6f));
-                    idx[i, oL + k] = b.Vert(ribL[kl], new Vector2(-s, ribL[kl].y), Color.Lerp(AoDeep, Color.white, aoL));
+                    idx[i, oL + k] = b.Vert(ribL[kl], new Vector2(-s * 0.83f, ribL[kl].y + dipL), Color.Lerp(AoDeep, Color.white, aoL));
                     pos[i, oL + k] = ribL[kl];
                 }
                 float arcR = (halfWidth + (crownY - shoulderY)) * 0.5f;
@@ -6066,32 +6081,6 @@ internal static class CmvrCaveKit
         return b.ToMesh(track, "Rock_" + seed);
     }
 
-    // Open cone (apex up at y = 0, opening downwards) with vertex alpha fading to the base.
-    public static Mesh LightCone(List<UnityEngine.Object> track, float topRadius, float bottomRadius, float height, float topAlpha)
-    {
-        MeshBuilder b = new MeshBuilder(1);
-        const int sides = 18, rings = 4;
-        int[,] id = new int[rings + 1, sides + 1];
-        for (int r = 0; r <= rings; r++)
-        {
-            float t = (float)r / rings;
-            float rad = Mathf.Lerp(topRadius, bottomRadius, t);
-            float a = topAlpha * Mathf.Pow(1f - t, 1.6f);
-            for (int s = 0; s <= sides; s++)
-            {
-                float ang = Mathf.PI * 2f * s / sides;
-                id[r, s] = b.Vert(new Vector3(Mathf.Cos(ang) * rad, -height * t, Mathf.Sin(ang) * rad), new Vector2((float)s / sides, t), new Color(1f, 1f, 1f, a));
-            }
-        }
-        for (int r = 0; r < rings; r++)
-            for (int s = 0; s < sides; s++)
-            {
-                Vector3 mid = (b.v[id[r, s]] + b.v[id[r + 1, s + 1]]) * 0.5f;
-                b.QuadFacing(0, id[r, s], id[r, s + 1], id[r + 1, s + 1], id[r + 1, s], new Vector3(mid.x, 0f, mid.z));
-            }
-        return b.ToMesh(track, "LightCone");
-    }
-
     public static Mesh Quad(List<UnityEngine.Object> track, float size)
     {
         MeshBuilder b = new MeshBuilder(1);
@@ -6255,27 +6244,27 @@ internal static class CmvrCaveKit
         return ps;
     }
 
-    // Camera-facing halo sprites around lamps and beacons, plus additive light cones.
+    // Camera-facing halo sprites around lamps and beacons.
     public sealed class GlowSet
     {
         public sealed class Glow
         {
             public Light light;
             public Transform halo;
-            public Material haloMat, coneMat;
+            public Material haloMat;
             public Color color;
-            public float baseIntensity, haloAlpha, coneAlpha, haloSize;
+            public float baseIntensity, haloAlpha, haloSize;
             public bool strobe;
         }
         public readonly List<Glow> items = new List<Glow>();
 
-        public Glow Add(Light l, Transform halo, Material haloMat, Material coneMat, Color c, float haloAlpha, float coneAlpha, float haloSize, bool strobe)
+        public Glow Add(Light l, Transform halo, Material haloMat, Color c, float haloAlpha, float haloSize, bool strobe)
         {
             Glow g = new Glow
             {
-                light = l, halo = halo, haloMat = haloMat, coneMat = coneMat, color = c,
+                light = l, halo = halo, haloMat = haloMat, color = c,
                 baseIntensity = l != null ? Mathf.Max(0.01f, l.intensity) : 1f,
-                haloAlpha = haloAlpha, coneAlpha = coneAlpha, haloSize = haloSize, strobe = strobe
+                haloAlpha = haloAlpha, haloSize = haloSize, strobe = strobe
             };
             items.Add(g);
             return g;
@@ -6307,7 +6296,6 @@ internal static class CmvrCaveKit
                     }
                 }
                 if (g.haloMat != null) SetColor(g.haloMat, new Color(g.color.r, g.color.g, g.color.b, g.haloAlpha * k));
-                if (g.coneMat != null) SetColor(g.coneMat, new Color(g.color.r, g.color.g, g.color.b, g.coneAlpha * k));
             }
         }
     }
@@ -6318,7 +6306,7 @@ internal static class CmvrCaveKit
         readonly List<UnityEngine.Object> track;
         readonly Library L;
         readonly Transform root;
-        readonly Mesh cube, unitTube, bolt, insulator, flange, wheel, halo, cone;
+        readonly Mesh cube, unitTube, bolt, insulator, flange, wheel, halo;
         readonly Mesh[] sleepers = new Mesh[3];
         readonly Mesh[] posts = new Mesh[3];
         readonly Mesh wedge;
@@ -6358,7 +6346,6 @@ internal static class CmvrCaveKit
             flange = Flange(track, 0.06f);
             wheel = HandWheel(track, 0.11f);
             halo = Quad(track, 1f);
-            cone = LightCone(track, 0.1f, 1.05f, 2.4f, 1f);
             wedge = Wedge(track, 0.12f, 0.16f, 0.32f);
             for (int i = 0; i < 3; i++)
             {
@@ -6540,9 +6527,9 @@ internal static class CmvrCaveKit
         public Mesh PostMesh(int i) { return posts[Mathf.Abs(i) % 3]; }
         public Mesh WedgeMesh { get { return wedge; } }
 
-        // Bulkhead lamp: housing, lens, guard bars, mounting chain, additive light cone (static)
+        // Bulkhead lamp: housing, lens, guard bars, mounting chain
         // and a camera-facing halo (dynamic parent). Brightness follows the light every frame.
-        public GlowSet.Glow Lamp(Transform dynParent, Vector3 lens, float mountY, Material lensMat, Light light, Color warm, GlowSet glows, float coneAlpha, float haloAlpha)
+        public GlowSet.Glow Lamp(Transform dynParent, Vector3 lens, float mountY, Material lensMat, Light light, Color warm, GlowSet glows, float haloAlpha)
         {
             Box("LampHousing", lens + Vector3.up * 0.065f, Quaternion.identity, new Vector3(0.24f, 0.1f, 0.5f), L.darkM);
             foreach (float end in new[] { -1f, 1f })
@@ -6561,11 +6548,9 @@ internal static class CmvrCaveKit
                 Rod("LampChain", lens + new Vector3(0f, 0.115f, -0.18f), new Vector3(lens.x, mountY, lens.z - 0.18f), 0.006f, L.darkM);
                 Rod("LampChain", lens + new Vector3(0f, 0.115f, 0.18f), new Vector3(lens.x, mountY, lens.z + 0.18f), 0.006f, L.darkM);
             }
-            Material coneM = Additive(track, "LampCone", null, new Color(warm.r, warm.g, warm.b, coneAlpha));
-            Spawn("LampCone", root, cone, new[] { coneM }, lens + Vector3.down * 0.02f, Quaternion.identity, new Vector3(1f, 1f, 1.25f));
             Material haloM = Additive(track, "LampHalo", L.soft, new Color(warm.r, warm.g, warm.b, haloAlpha));
             GameObject h = Spawn("LampHalo", dynParent, halo, new[] { haloM }, lens + Vector3.down * 0.05f, Quaternion.identity, Vector3.one * 0.9f);
-            return glows.Add(light, h.transform, haloM, coneM, warm, haloAlpha, coneAlpha, 0.95f, false);
+            return glows.Add(light, h.transform, haloM, warm, haloAlpha, 0.95f, false);
         }
 
         // Halo only (strobe beacons, station lamps).
@@ -6573,7 +6558,7 @@ internal static class CmvrCaveKit
         {
             Material haloM = Additive(track, "Halo", L.soft, new Color(c.r, c.g, c.b, alpha));
             GameObject h = Spawn("Halo", dynParent, halo, new[] { haloM }, pos, Quaternion.identity, Vector3.one * size);
-            return glows.Add(light, h.transform, haloM, null, c, alpha, 0f, size, strobe);
+            return glows.Add(light, h.transform, haloM, c, alpha, size, strobe);
         }
     }
 }
