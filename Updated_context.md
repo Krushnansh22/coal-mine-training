@@ -50,6 +50,7 @@ CoalMineVR/
 ├── .git/                                   # Git version control metadata
 ├── .gitattributes                          # Git LFS configuration for binaries
 ├── .gitignore                              # Comprehensive Unity & Node ignore patterns
+├── .vercelignore                           # Scopes Vercel deployments away from Unity assets/builds
 ├── .vscode/                                # VS Code project settings & launch configs
 ├── Assembly-CSharp.csproj                  # Generated C# runtime project file
 ├── Assembly-CSharp-Editor.csproj           # Generated C# editor project file
@@ -122,11 +123,13 @@ CoalMineVR/
     ├── .gitignore                          # Node & frontend build ignore rules
     ├── DEPLOYMENT.md                       # Atlas + Vercel deployment walkthrough
     ├── context.md                          # Self-contained TrainerDashboard technical context
-    ├── package.json                        # Backend npm dependencies (Express, Mongoose, CORS)
+    ├── package.json                        # Backend npm dependencies (Express 5, Mongoose 9, PDFKit 0.17.2, Node 22.x)
     ├── package-lock.json                   # Backend lockfile
-    ├── server.js                           # Express REST API server, session model & routes
+    ├── server.js                           # Express REST API, serverless DB cache, static public/ & routes
     ├── lib/
     │   └── pdfReport.js                    # PDFKit session report builder
+    ├── scripts/
+    │   └── build-frontend.js               # Bundles frontend/dist into public/ for single-project deploy
     │
     └── frontend/                           # React + Vite Single Page Application
         ├── .env.example                    # VITE_API_URL template for production builds
@@ -140,7 +143,9 @@ CoalMineVR/
             ├── App.css                     # Component style overrides
             ├── index.css                   # Tailwind CSS imports & base styles
             ├── main.jsx                    # Application DOM mounting script
-            └── assets/                     # Dashboard branding graphics
+            ├── assets/                     # Dashboard branding graphics
+            └── components/
+                └── SessionDetailModal.jsx  # Session metadata, competency table, event log & PDF link
 ```
 
 ---
@@ -153,7 +158,7 @@ CoalMineVR/
 - **Telemetry Pill Bar & Configuration**:
   - **Editable Trainee ID Pill**: Reads/writes `PlayerPrefs "CMVR_TraineeId"` (default `EMP-1042`, sanitized to `A-Z 0-9 - _ .`, max 16 chars) and commits before any scene load.
   - **Live Status Pill**: Displays `<status> - ATLAS SYNC` with a pulsing emerald LED and live `HH:mm` clock.
-  - **Server Config Modal (`SERVER`)**: Edits `PlayerPrefs "CMVR_BackendUrl"` (default `http://127.0.0.1:3000`), supports `SAVE / RESET DEFAULT / CLOSE`, and pushes updates to `BackendSync` via reflection.
+  - **Server Config Modal (`SERVER`)**: Edits `PlayerPrefs "CMVR_BackendUrl"` via `BackendSync.GetConfiguredBackendUrl` (defaulting to `BackendSync.ProductionBackendUrl`, `https://coal-mine-training.vercel.app`), supports `SAVE / RESET DEFAULT / CLOSE`, includes an **`OPEN DASHBOARD`** button (`Application.OpenURL`), and pushes updates to `BackendSync` via reflection.
 - **Module Navigation & Dialogs**:
   - **AR Equipment Inspection**: Launches `ARMode` for PPE identification and safety quizzes.
   - **VR Disaster Drills Modal**: Per-dialog `ModalState` coroutines allow selecting between:
@@ -177,7 +182,7 @@ CoalMineVR/
   - Automatically activates after a short acquisition delay ($2.5\text{ s}$).
   - Presents DGMS-aligned safety questions with randomized answer positioning.
   - Generates procedural audio tones (lock-on chirp, selection tap, correct chime, error buzz) and device haptics.
-- **Gear Checklist & Completion Modal**: A slide-out drawer tracks inspection status across all items (`Not Seen`, `Inspected`, `Passed`, `Failed`). Upon inspecting all equipment, a debrief summary calculates percentage score and rating, invoking `BackendSync.cs`.
+- **Gear Checklist & Completion Modal**: A slide-out drawer tracks inspection status across all items (`Not Seen`, `Inspected`, `Passed`, `Failed`). Upon inspecting all equipment, a debrief summary calculates percentage score and rating, invoking `BackendSync.Instance.SaveAndSyncScore(score, itemDatabase.Count)`.
 
 ---
 
@@ -188,7 +193,11 @@ CoalMineVR/
   - Virtual floating joystick (left half of screen) for forward, backward, and strafe motion.
   - Drag-to-look (right half of screen) coupled with real-time phone gyroscope / IMU tracking.
   - Desktop developer controls: WASD/arrows movement, mouse look, and developer debug teleport GUI.
-  - Physical room-scale walking via AR marker tracking (`PlayerPrefs: CMVR_UseMarker`, `MineAnchorMarker.png` / `MineAnchorMarkerLibrary.asset`).
+  - **AR Marker Anchored Walk-Through (`PlayerPrefs: CMVR_UseMarker`)**:
+    - Attaches `ARTrackedImageManager` directly onto `arRigRoot` alongside the single `XROrigin` (avoiding duplicate `XROrigin` components), requests Android `Permission.Camera`, waits for `ARSession.state >= Ready`, and binds `MineAnchorMarkerLibrary` (`MineAnchorMarker.png`) directly before activation.
+    - During scanning, hides `envRoot`, `safeRoot`, and `vignette` and clears `dustMotes` to display an unobstructed live ARCore camera viewfinder (`BuildARScanOverlay`) with a top diagnostic banner, transparent corner brackets, and a `START WITHOUT MARKER` fallback button.
+    - `AnchorMineToMarker()` aligns the tunnel straight ahead of `arCamera`'s horizontal heading centered at `ArStartLocal` (`-8 m`), preserves v6 `AmbientMode.Trilight` lighting, and plays audio/haptic lock-on feedback.
+    - `ApplyARWalkMultiplierAndSync()` applies `(arWalkMultiplier - 1f)` horizontal amplification to `arCameraOffset.localPosition` in both `Update()` and `LateUpdate()` so `TrackedPoseDriver` owns `arCamera.transform.localPosition` without fighting, keeping raycasts, focus, and phase triggers in sync; includes AR proximity focus assist + auto-trigger at `SlabZ - 0.8f`, joystick drift clamping, and `heightOffset * arMineScale` vertical lift during shaft cage ascent.
 - **5-Phase Emergency Evacuation Sequence**:
   1. **Phase 1: Shift Walk-In & Strata Sounding**:
      - Trainee walks down haulage drift to an inspection barrier.
@@ -207,8 +216,8 @@ CoalMineVR/
      - **Retro-Reflective Escape Boards**: 3D bevelled escape boards with amber reflective frames, three green chevrons (rendered unlit with depth-test off so they pierce the dust), and world-space distance readouts (`3.5 m`) paired with a $45\text{ s}$ air reserve gauge and Obsidian-glass HUD.
      - **Check 4**: At the T-junction cross-cut, trainee must determine the correct airway (fresh intake airway leading to shaft vs. toxic return airway).
   5. **Phase 5: Shaft Evacuation & DGMS Debrief**:
-     - Trainee reaches the hoisting cage landing, rings the emergency shaft bell, and ascends to surface.
-     - Evaluates 4 competency points ($25\text{ pts}$ each $\rightarrow 100\text{ pts}$ total), renders a DGMS Competency Assessment Certificate (with `PASS/FAIL` stamp, `[PASS]/[FAIL]` badges, and sync status pill), and syncs results to the dashboard backend (`CMVR_TraineeId` tagged).
+     - Trainee reaches the hoisting cage landing, rings the emergency shaft bell, and ascends to surface (lifting `arCameraOffset` vertically in AR marker mode as well).
+     - Evaluates 4 competency points ($25\text{ pts}$ each $\rightarrow 100\text{ pts}$ total), renders a DGMS Competency Assessment Certificate (with `PASS/FAIL` stamp, `[PASS]/[FAIL]` badges, `SESSION` ID, and a tappable telemetry pill `TAP HERE FOR PDF REPORT`), and finishes the `BackendSync` session via `EndSession()`.
 
 ---
 
@@ -223,7 +232,7 @@ CoalMineVR/
      - Trainee must immediately disconnect and short-circuit the lead-in wires.
      - Enforces an accelerated mandatory cooling waiting period ($20\text{ s}$).
      - Trainee approaches the face for inspection and answers DGMS misfire investigation protocols.
-  5. **Competency Debriefing**: Calculates final score across an 8-item procedural ledger (`B1`–`B8`), issues `PASS/FAIL` status ($75\%$ threshold), plays Android `VibrationEffect` waveform haptics, writes `PlayerPrefs` (`CMVR_LastScenario = "S02_BLASTING"`), and syncs via reflection to `BackendSync`.
+  5. **Competency Debriefing**: Calculates final score across an 8-item procedural ledger (`B1`–`B8`), issues `PASS/FAIL` status ($75\%$ threshold), plays Android `VibrationEffect` waveform haptics, writes `PlayerPrefs` (`CMVR_LastScenario = "S02_BLASTING"`), records phase/quiz/violation/competency events and `EndSession()` via `BackendSync` (plus `AbandonSession()` on early exit), and exposes a certificate button to open the server-rendered PDF report (`OpenSessionReport()`).
 
 ---
 
@@ -231,7 +240,8 @@ CoalMineVR/
 - **Offline-First Session Recorder**: Designed specifically for low-connectivity underground or industrial field environments.
 - **Session Lifecycle**: `BeginSession()` in the main menu generates a unique `CMVR-<scenario>-<yyyyMMdd-HHmmss>-<4hex>` ID and queues `POST /api/sessions/start`; scenario managers call `EnsureActiveSession()` and `LogEvent()`; debriefs call `EndSession()` with competency rows, or `AbandonSession()` when the trainee exits early.
 - **Local Persistence & Auto-Flush**:
-  - Reads `CMVR_TraineeId` (fallback `"EMP-1042"`) and `CMVR_BackendUrl` (fallback `"http://localhost:3000/api/sessions"`) from `PlayerPrefs`.
+  - Default production endpoint is `ProductionBackendUrl` (`https://coal-mine-training.vercel.app`, also serialized on `BackendSync` in `VRMode.unity`); `GetConfiguredBackendUrl()` automatically migrates legacy `localhost:3000` / `127.0.0.1:3000` `CMVR_BackendUrl` values to production while preserving any explicitly configured remote server.
+  - Reads `CMVR_TraineeId` (fallback `"EMP-1042"`) and `CMVR_BackendUrl` from `PlayerPrefs`.
   - Every request (start, event batch, complete, abandon) is written to a JSONL queue (`offline_queue.jsonl`) before transmission, so it replays in order once the backend is reachable.
   - Also appends human-readable audit trails to `session_audit.jsonl` and completed payloads to `offline_scores.json`.
   - Automatically flushes on `Awake()`, on a 25 s phone-home tick, after every session, and on demand via `TriggerManualSync()` from the Main Menu Server Config modal.
@@ -256,7 +266,8 @@ CoalMineVR/
 ---
 
 ### 4.6. Backend Service (`TrainerDashboard/server.js`)
-- **Architecture**: Node.js service running Express 5, Mongoose 9, and PDFKit for server-rendered reports.
+- **Architecture**: Node.js `22.x` service running Express 5, Mongoose 9, and PDFKit (`0.17.2`, CommonJS-pinned) for server-rendered reports. Exports `app` (`module.exports = app`) for Vercel serverless execution and only invokes `startServer()` when run directly; caches the Mongoose connection (`connectDb()`) across warm serverless invocations while keeping `/` and `/health` alive even if MongoDB is unreachable (`503` on data routes).
+- **Single-Project Static Hosting**: `npm run build` (`scripts/build-frontend.js`) builds `frontend/` and copies `dist/` into `TrainerDashboard/public/`, allowing Vercel CDN (or `express.static` locally) to serve the dashboard at `/` alongside `/api/*` and `/health`.
 - **Database Schema** (single `sessions` collection, unique `sessionId` index):
   - `sessionId` (String, required, unique): client-generated `CMVR-...` identifier.
   - `traineeId` (String, required, indexed)
@@ -294,7 +305,8 @@ CoalMineVR/
   - Multi-criteria filtering: session ID / trainee / device / scenario search, Mode, Scenario, and Status (Passed / Failed / Live).
   - Session table columns: Session ID (+device), Trainee, Scenario, Mode, Score, Status (with per-session pass mark), Duration, Timestamp, and report actions.
   - Row click opens `SessionDetailModal.jsx`: full metadata, result summary, competency table, event timeline, and a one-click PDF report download.
-  - Graceful fallback: If backend or database is unreachable, seamlessly switches to `DEMO_SESSIONS` telemetry with a persistent warning banner.
+  - Connected status badge dynamically displays the active API host (`SAME ORIGIN` or hostname) rather than a hardcoded port.
+  - Honest empty state & offline fallback: When the backend responds with zero sessions, the table renders `"No training sessions recorded yet"` instead of inventing rows; `DEMO_SESSIONS` fallback is used only when the backend is genuinely unreachable, accompanied by a warning banner.
 
 ---
 
@@ -304,22 +316,22 @@ CoalMineVR/
 
 | Subsystem | Completed Feature | Verification Status |
 |---|---|---|
-| **Main Menu** | Obsidian Glass & Precision Telemetry v6 UI, editable Trainee ID pill (`CMVR_TraineeId`), and Server Config modal (`CMVR_BackendUrl`) | Verified in Unity Editor & Android Build |
+| **Main Menu** | Obsidian Glass & Precision Telemetry v6 UI, editable Trainee ID pill (`CMVR_TraineeId`), Server Config modal (`CMVR_BackendUrl` defaulting to Vercel production) & `OPEN DASHBOARD` button | Verified in Unity Editor & Android Build |
 | **Main Menu** | Dynamic modal dialogs for VR scenario selection & AR marker walk option | Fully functional |
 | **AR Mode** | 6 Image Target tracking (`Helmet`, `Mask`, `Danger`, `Roof`, `Escape`, `GasDetector`) | Verified on physical device (Galaxy S24 FE) |
 | **AR Mode** | Animated 3D holographic Multi-Gas Detector with oscillating LCD & LED | Fully functional |
 | **AR Mode** | Shuffled DGMS quiz engine, scoring logic, procedural audio feedback & haptics | Fully functional |
-| **AR Mode** | Slide-out gear inspection checklist and final completion certificate modal | Fully functional |
+| **AR Mode** | Slide-out gear inspection checklist and final completion certificate modal (`SaveAndSyncScore`) | Fully functional |
 | **VR Mode** | Hyper-real procedural cave architecture (`CmvrCaveKit.Tunnel` v6, normal/metallic maps, 5500 K swaying cap lamp) | Fully functional |
 | **VR Mode** | Scenario 1: Roof sounding test, cave-in tremor, toxic gas blackout, self-rescuer sprint | Fully functional |
 | **VR Mode** | Smoke Maze v3: 4-layer volumetric coal dust, heartbeat vignette/audio (60–140 bpm), 3D retro-reflective escape boards, Obsidian-glass HUD | Fully functional |
-| **VR Mode** | Cap-lamp navigation, T-junction airway choice, shaft cage evacuation & DGMS debrief | Fully functional |
-| **VR Mode** | Dual control mode: Virtual on-screen joystick/gyro look OR physical AR marker walk | Fully functional |
-| **VR Mode** | Scenario 2 v2: Live-jitter galvanometer, sentry roadblocks, firing key, misfire cooldown, Android waveform haptics, `S02_BLASTING` sync | Fully functional |
-| **Data Layer**| Offline-first request queue (`offline_queue.jsonl` + `session_audit.jsonl` + `offline_scores.json`) with startup/phone-home auto-flush, idempotent replay & manual retry | Fully functional |
-| **Backend** | Express 5 + Mongoose REST API (`/health`, session lifecycle, filters, detail, PDF report, legacy endpoints) | Tested & operational |
-| **Dashboard** | React 19 + Vite + Tailwind + Recharts supervisory telemetry portal with session detail modal and PDF download | Fully functional with live API & demo fallback |
-| **Docs** | Added `TrainerDashboard/context.md` and `scenario2.md` technical documentation | Up to date |
+| **VR Mode** | Cap-lamp navigation, T-junction airway choice, shaft cage evacuation & DGMS debrief with PDF report link | Fully functional |
+| **VR Mode** | Dual control mode: Virtual on-screen joystick/gyro look OR fixed physical AR marker walk (`ApplyARWalkMultiplierAndSync`, unobstructed viewfinder, auto Phase 1 trigger) | Fixed & ready for device verification |
+| **VR Mode** | Scenario 2 v2: Live-jitter galvanometer, sentry roadblocks, firing key, misfire cooldown, Android waveform haptics, `S02_BLASTING` session lifecycle & PDF link | Fully functional |
+| **Data Layer**| Offline-first request queue (`offline_queue.jsonl` + `session_audit.jsonl` + `offline_scores.json`), `https://coal-mine-training.vercel.app` default, startup/phone-home auto-flush, idempotent replay & manual retry | Fully functional |
+| **Backend** | Express 5 + Mongoose REST API (`/health`, session lifecycle, filters, detail, buffered PDF report, legacy endpoints) + serverless DB caching | Deployed on Vercel + Atlas |
+| **Dashboard** | React 19 + Vite + Tailwind + Recharts supervisory telemetry portal with session detail modal, PDF download, and honest empty state | Deployed on Vercel (single-project bundle) |
+| **Docs** | Added `TrainerDashboard/context.md`, `TrainerDashboard/DEPLOYMENT.md`, and `scenario2.md` | Up to date |
 | **Build** | Compiled Android APK (`Builds/CoalMineVR-Test.apk`, 47.8 MB) | Build generated successfully |
 
 ---
@@ -327,7 +339,10 @@ CoalMineVR/
 ### Recent Changelog (Dec 2026)
 - **2026-12-06 (`9b041f7c`)**: Verified end-to-end running, tuned AR marker speed, upgraded `BackendSync.cs` with `offline_queue.jsonl` auto-flush and `CMVR_TraineeId`/`CMVR_BackendUrl` support, updated `BlastingSimulationManager.cs` (v2), `MainMenuController.cs`, `MineSimulationManager.cs`, and `SmokeMazeController.cs`, and added `TrainerDashboard/context.md` and `scenario2.md`.
 - **2026-12-09 (`8e6251a4`, `f6add9ce`)**: Upgraded UI/UX and theme across the app — `MainMenuController.cs` v6 ("Obsidian Glass & Precision Telemetry"), `MineSimulationManager.cs` v6 (hyper-real vertex-displaced cave architecture, normal/metallic maps, detailed props), `SmokeMazeController.cs` v3 (4-layer volumetric coal dust, heartbeat vignette/audio, 3D retro-reflective escape boards), and `BlastingSimulationManager.cs` / `VRMode.unity` / image library refinements.
-- **2026-12-10 (Working Tree)**: Uncommitted updates to `Assets/ARImages/MineAnchorMarker.png` (and `.meta`) and `Assets/Settings/MineAnchorMarkerLibrary.asset`.
+- **2026-12-11 (`24861e8`, `4c37540`, `57bb75f`, `ca0e710`, `612239e`)**: Added full session lifecycle (`BeginSession`, `LogEvent`, `EndSession`, `AbandonSession`), server-rendered PDF reports (`TrainerDashboard/lib/pdfReport.js`), `SessionDetailModal.jsx`, and `TrainerDashboard/DEPLOYMENT.md`; fixed dashboard empty-DB state (`ca0e710`) so empty databases no longer show `DEMO_SESSIONS`.
+- **2026-12-11 (`51a0a8c`, `1b96396`)**: Fixed AR Marker Anchoring in `MineSimulationManager.cs` — attached `ARTrackedImageManager` directly on `arRigRoot` (eliminating duplicate `XROrigin`), added unobstructed camera viewfinder + Android `Permission.Camera` handling, moved `arWalkMultiplier` to `arCameraOffset` (`ApplyARWalkMultiplierAndSync`) in `Update()` + `LateUpdate()`, oriented tunnel to camera forward centered at `-8 m`, added Phase 1 auto-trigger / proximity focus assist, and synced cage ascent; merged with `origin/main` (`1b96396`).
+- **2026-12-11 (`f9d6316`, `accf4df`, `7c903d5`, `f390a0c`, `d95cab8`, `1deb393`, `8253a72`)**: Enabled single-project Vercel deployment (`TrainerDashboard/scripts/build-frontend.js` bundling `frontend/dist` into `public/`), serverless-safe MongoDB connection caching, Node `22.x` engine, CommonJS-compatible `pdfkit@0.17.2`, `.vercelignore`, and updated `ImageTargetHandler.cs` (`f390a0c`) + `UniversalRenderPipelineGlobalSettings.asset`.
+- **2026-12-11 (`11d9d8b`, `91d4bb8`)**: Updated Unity default backend URL to `https://coal-mine-training.vercel.app` across `BackendSync.cs`, `MainMenuController.cs`, and `VRMode.unity`, added `BackendSync.GetConfiguredBackendUrl` loopback migration, and added an `OPEN DASHBOARD` button in the Server Config modal.
 
 ---
 
@@ -389,11 +404,11 @@ npm run dev
 ```
 *Dashboard URL*: Open `http://localhost:5173` in your browser.
 
-### 6.5. Deploying to Free Cloud Services (Vercel + MongoDB Atlas)
+### 6.5. Deploying to Cloud Services (Vercel + MongoDB Atlas)
 1. **MongoDB Atlas:** create a free **M0** cluster, add a dedicated read/write user, allow `0.0.0.0/0` (Vercel egress IPs are dynamic), and copy the `mongodb+srv://...` URI. Append `?retryWrites=true&w=majority&maxPoolSize=5`.
-2. **Backend on Vercel:** import the repo, set **Root Directory** to `TrainerDashboard`, keep the auto-detected framework preset, and add the `MONGODB_URI` environment variable. Vercel auto-detects the Express app exported by `server.js`, and cached connections in `server.js` make repeated serverless invocations reuse one MongoDB pool.
-3. **Dashboard on Vercel:** create a second project from the same repo with **Root Directory** `TrainerDashboard/frontend`, framework **Vite**, build `npm run build`, output `dist`, and `VITE_API_URL=https://<backend>.vercel.app`.
-4. **Unity:** open **SERVER CONFIG** in the app and enter the backend URL (stored as `CMVR_BackendUrl`), or change `defaultBackendUrl` in `MainMenuController.cs` before building.
+2. **Single-Project Vercel Deployment (Recommended):** import the repo with **Root Directory** `TrainerDashboard`, **Framework Preset** `Express`, **Build Command** `npm run build` (runs `scripts/build-frontend.js` to bundle `frontend/dist` into `public/`), and environment variables `MONGODB_URI` and `VITE_API_URL=/` (same-origin, no CORS). Live production URL: `https://coal-mine-training.vercel.app`.
+3. **Two-Project Split (Optional):** deploy `TrainerDashboard` as the Express API project (`MONGODB_URI`) and `TrainerDashboard/frontend` as a separate Vite project (`VITE_API_URL=https://<backend>.vercel.app`).
+4. **Unity:** defaults to `BackendSync.ProductionBackendUrl` (`https://coal-mine-training.vercel.app`); trainers can override it on-device at any time via **SERVER CONFIG** (`CMVR_BackendUrl`).
 
 A **Render** free web service is a drop-in alternative for the backend (`npm install` / `npm start`, root `TrainerDashboard`) if serverless cold starts are undesirable. Full instructions and troubleshooting live in [`TrainerDashboard/DEPLOYMENT.md`](TrainerDashboard/DEPLOYMENT.md).
 
