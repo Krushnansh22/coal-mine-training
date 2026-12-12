@@ -205,6 +205,37 @@ export default function SessionDetailModal({ session, apiBaseUrl, onClose }) {
           <MetaTile icon={Activity} label="Status" value={(view.status || '').replace('_', ' ').toUpperCase()} />
         </div>
 
+        {detail.trainingSession ? (
+          <div className="p-5 space-y-3 border-b border-[#232b3d]">
+            <h3 className="text-sm font-bold font-mono">SCENARIO ATTEMPTS</h3>
+            <p className="text-sm text-slate-300">
+              {(detail.attempts || []).filter((attempt) => attempt.status === 'completed').length} completed
+              · Combined score {detail.score} / {detail.totalAnswered}
+            </p>
+            {!detail.attempts?.length && <p className="text-sm text-slate-400">No runs recorded yet.</p>}
+            {detail.attempts?.map((attempt, index) => (
+              <details key={attempt.sessionId} className="rounded-lg border border-[#232b3d] p-3">
+                <summary className="cursor-pointer text-sm">
+                  {index + 1}. {attempt.scenarioTitle || attempt.scenario} · {attempt.mode} ·{' '}
+                  {attempt.status === 'completed'
+                    ? `${attempt.passed ? 'Passed' : 'Failed'} (${attempt.score}/${attempt.totalAnswered})`
+                    : attempt.status === 'abandoned' ? 'Ended early' : 'In progress'}
+                </summary>
+                <div className="mt-3 space-y-2 text-sm text-slate-300">
+                  <p>{formatDate(attempt.startedAt)} · {formatDuration(attempt.durationSeconds)}</p>
+                  {attempt.status === 'completed' && <p>Pass mark {Math.round(attempt.passMark * 100)}%</p>}
+                  {attempt.outcomeSummary && <p>{attempt.outcomeSummary}</p>}
+                  {attempt.competencies?.map((competency, position) => (
+                    <p key={position}>{competency.title || competency.code} · {competency.points}/{competency.maxPoints}</p>
+                  ))}
+                  {attempt.events?.map((event) => (
+                    <p key={event.eventId}>{formatElapsed(event.elapsedSeconds)} · {event.title || event.type}{event.detail && ` · ${event.detail}`}</p>
+                  ))}
+                </div>
+              </details>
+            ))}
+          </div>
+        ) : <>
         {/* Result summary */}
         <div className="p-5 grid grid-cols-1 md:grid-cols-4 gap-3 border-b border-[#232b3d]">
           <SummaryTile label="Score" value={`${view.score} / ${view.total}`} />
@@ -321,6 +352,7 @@ export default function SessionDetailModal({ session, apiBaseUrl, onClose }) {
             </div>
           )}
         </div>
+        </>}
       </div>
     </div>
   );

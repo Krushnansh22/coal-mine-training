@@ -167,6 +167,7 @@ public class ImageTargetHandler : MonoBehaviour
 
     void Start()
     {
+        BackendSync.EnsureInstance().EnsureActiveSession("AR_PPE_INSPECTION", "AR", "AR Equipment Inspection");
         if (trackedImageManager == null) trackedImageManager = FindAnyObjectByType<ARTrackedImageManager>();
         if (trackedImageManager == null) Debug.LogError("ImageTargetHandler: no ARTrackedImageManager found in the scene.");
         else Subscribe();
@@ -371,6 +372,25 @@ public class ImageTargetHandler : MonoBehaviour
         return root;
     }
 
+    Material coalSampleMaterial;
+
+    void AddStrataSample(GameObject panel)
+    {
+        var bounds = panel.GetComponentInChildren<Canvas>().GetComponent<RectTransform>();
+        var source = Resources.Load<GameObject>("Geology/FracturedCoalRib");
+        if (coalSampleMaterial == null)
+            coalSampleMaterial = MakeMaterial(new Color(0.22f, 0.23f, 0.25f), 0f);
+        float scale = bounds.rect.width * 0.17f;
+        CmvrCaveKit.Spawn("FracturedStrataSample", bounds, source.GetComponentInChildren<MeshFilter>().sharedMesh,
+            new[] { coalSampleMaterial }, new Vector3(bounds.rect.center.x, bounds.rect.yMax + scale * 0.12f, 0f),
+            Quaternion.Euler(-8f, 72f, 0f), Vector3.one * scale);
+    }
+
+    void OnDestroy()
+    {
+        if (coalSampleMaterial != null) Destroy(coalSampleMaterial);
+    }
+
     void SpawnFor(ARTrackedImage img, string key)
     {
         ItemData data = itemDatabase[key];
@@ -384,6 +404,7 @@ public class ImageTargetHandler : MonoBehaviour
         {
             s.go = infoPanelPrefab != null ? Instantiate(infoPanelPrefab) : BuildFallbackPanel();
             PreparePanel(s.go, data, key, false);
+            if (key == "RoofSignImage") AddStrataSample(s.go);
         }
 
         s.go.transform.position = img.transform.position + new Vector3(0f, yOffset, 0f);
@@ -620,6 +641,8 @@ public class ImageTargetHandler : MonoBehaviour
             totalAnswered++;
             if (isCorrect) score++;
             results[key] = isCorrect;
+            BackendSync.Instance?.LogEvent("inspection", "answer", data.title,
+                isCorrect ? "Correct" : "Incorrect", isCorrect ? "info" : "warning", isCorrect ? 1 : 0);
         }
 
         string text = Header(data);
@@ -759,7 +782,11 @@ public class ImageTargetHandler : MonoBehaviour
         if (!sessionSaved)
         {
             sessionSaved = true;
-            if (BackendSync.Instance != null) BackendSync.Instance.SaveAndSyncScore(score, itemDatabase.Count);
+            BackendSync sync = BackendSync.EnsureInstance();
+            if (itemsSeen.Count >= itemDatabase.Count)
+                sync.SaveAndSyncScore(score, itemDatabase.Count);
+            else
+                sync.AbandonSession("Exited before completing AR equipment inspection.", score, totalAnswered);
         }
         if (Application.CanStreamedLevelBeLoaded(mainMenuSceneName)) SceneManager.LoadScene(mainMenuSceneName);
         else Debug.LogError("Scene '" + mainMenuSceneName + "' is not in Build Profiles.");
@@ -872,6 +899,8 @@ public class ImageTargetHandler : MonoBehaviour
     IEnumerator ShowCompletionAfter(float delay)
     {
         completionShown = true;
+        sessionSaved = true;
+        BackendSync.EnsureInstance().SaveAndSyncScore(score, itemDatabase.Count, "AR");
         yield return new WaitForSeconds(delay);
 
         int total = itemDatabase.Count;
