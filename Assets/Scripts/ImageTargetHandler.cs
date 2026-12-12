@@ -379,7 +379,7 @@ public class ImageTargetHandler : MonoBehaviour
         var bounds = panel.GetComponentInChildren<Canvas>().GetComponent<RectTransform>();
         var source = Resources.Load<GameObject>("Geology/FracturedCoalRib");
         if (coalSampleMaterial == null)
-            coalSampleMaterial = MakeMaterial(new Color(0.22f, 0.23f, 0.25f), 0f);
+            coalSampleMaterial = CmvrCaveKit.Pbr(null, "AR coal specimen", CmvrCaveKit.LoadGeology("BandedCoal"), Color.white, 1f, 0.5f, 1f, false);
         float scale = bounds.rect.width * 0.17f;
         CmvrCaveKit.Spawn("FracturedStrataSample", bounds, source.GetComponentInChildren<MeshFilter>().sharedMesh,
             new[] { coalSampleMaterial }, new Vector3(bounds.rect.center.x, bounds.rect.yMax + scale * 0.12f, 0f),

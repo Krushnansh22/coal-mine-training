@@ -42,8 +42,7 @@ locally and replayed when the backend is reachable.
 ## Key features
 
 - End-to-end AR and VR training in a single Android app.
-- Procedural, zero-asset simulations: geometry, materials, textures, audio, and UI are generated
-  in C# at runtime.
+- Procedural tunnels with shared coal and shale textures, imported mine hardware, and runtime lighting.
 - DGMS-aligned competency scoring with per-session pass marks.
 - Unique session IDs, event timelines, device metadata, and outcome summaries.
 - Offline-first telemetry with automatic queue replay.

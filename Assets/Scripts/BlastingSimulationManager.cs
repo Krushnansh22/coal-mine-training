@@ -21,7 +21,7 @@
 //     metallic/smoothness maps on every material.
 //   - Dressing: rough-hewn timber sets with crown wedges, weld-mesh lagging, rock bolts,
 //     track on ballast, flanged air main with gauge and valve, vent duct, armoured cable on
-//     porcelain insulators, 2700 K bulkhead lamps with additive cones and halos (they follow
+//     porcelain insulators, 2700 K bulkhead lamps with soft halos (they follow
 //     the post-blast flicker), floating coal-dust motes that thicken after the shot.
 //   - Glowing detonator lead tails at every charged hole; a detailed exploder with rubber
 //     bumpers, carry handle, brass line terminals, brass key cylinder, READY lamp
@@ -445,7 +445,7 @@ public class BlastingSimulationManager : MonoBehaviour
     // v6: the blasting gallery is a continuous vertex-displaced coal/rock shell (CmvrCaveKit) with
     // PBR materials, rough-hewn timber sets with crown wedges, weld-mesh lagging, rock bolts,
     // track on ballast, a flanged air main with gauge and valve, a forcing vent duct, armoured
-    // cable on porcelain insulators, 2700 K bulkhead lamps with light cones and halos, and
+    // cable on porcelain insulators, 2700 K bulkhead lamps with soft halos, and
     // floating coal-dust motes. Interactive props keep their original positions and colliders.
     void BuildWorld()
     {
@@ -526,7 +526,7 @@ public class BlastingSimulationManager : MonoBehaviour
         }
         dresser.Cable(hangers, anchors, 0.06f);
 
-        // 2700 K tungsten bulkhead lamps (Flicker() drives intensity; cones/halos follow it).
+        // 2700 K tungsten bulkhead lamps (Flicker() drives intensity; halos follow it).
         float[] lz = { -10f, -2f, 6f, 13f };
         for (int i = 0; i < lz.Length; i++)
         {
@@ -537,7 +537,7 @@ public class BlastingSimulationManager : MonoBehaviour
             Light l = lg.AddComponent<Light>();
             l.type = LightType.Point; l.range = 12f; l.intensity = 3f; l.color = TungstenWarm; l.shadows = LightShadows.None;
             lamps.Add(l);
-            dresser.Lamp(r, new Vector3(x, 2.6f, lz[i]), 2.98f, mLamp, l, TungstenWarm, glows, 0.028f, 0.38f);
+            dresser.Lamp(r, new Vector3(x, 2.6f, lz[i]), 2.98f, mLamp, l, TungstenWarm, glows, 0.38f);
         }
 
         BuildFace(r);
@@ -597,7 +597,7 @@ public class BlastingSimulationManager : MonoBehaviour
             {
                 float offset = (j - 2) * 0.31f;
                 float width = 0.17f + 0.05f * ((bay + j) % 4);
-                Vector3 toe = new Vector3(side * (1.69f + 0.11f * ((j + bay) % 3)), 0.09f, z + offset);
+                Vector3 toe = gallery.FloorPoint(along + offset, side * (1.69f + 0.11f * ((j + bay) % 3))) + Vector3.up * (width * 0.12f);
                 CmvrCaveKit.Spawn("SpalledRibStone", statics, chip,
                     new[] { j % 3 == 0 ? lib.rockM : lib.coalM }, toe,
                     Quaternion.Euler(j * 7f, bay * 47f + j * 71f, j * 4f), new Vector3(width, width * 0.46f, width * 1.35f));
