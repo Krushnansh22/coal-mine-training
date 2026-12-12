@@ -48,6 +48,7 @@ public class ImageTargetHandler : MonoBehaviour
     // ------------------------------------------------------------------
     [Header("AR Core References")]
     public ARTrackedImageManager trackedImageManager;
+    [SerializeField] private XRReferenceImageLibrary inspectionImageLibrary;
     public GameObject infoPanelPrefab;
     public TextMeshProUGUI hudScoreText;
 
@@ -86,6 +87,7 @@ public class ImageTargetHandler : MonoBehaviour
         public bool isHolo;
         public bool wasActive = true;
         public float born;
+        public float lastTrackedAt;
         public Vector3 baseScale = Vector3.one;
         public TextMeshPro lcd;
         public Material ledMat;
@@ -103,6 +105,7 @@ public class ImageTargetHandler : MonoBehaviour
     private bool subscribed;
     private float nextSync, nextDiag;
     private int eventCount;
+    private string scannerState = "Starting scanner";
     private TextMeshProUGUI diagText;
 
     // HUD
@@ -170,7 +173,11 @@ public class ImageTargetHandler : MonoBehaviour
         BackendSync.EnsureInstance().EnsureActiveSession("AR_PPE_INSPECTION", "AR", "AR Equipment Inspection");
         if (trackedImageManager == null) trackedImageManager = FindAnyObjectByType<ARTrackedImageManager>();
         if (trackedImageManager == null) Debug.LogError("ImageTargetHandler: no ARTrackedImageManager found in the scene.");
-        else Subscribe();
+        else
+        {
+            Subscribe();
+            StartCoroutine(InitializeImageTracking());
+        }
         if (infoPanelPrefab == null) Debug.LogWarning("ImageTargetHandler: Info Panel Prefab not assigned - using the built-in panel.");
 
         // The scene's old ScoreText ("New Text") is replaced by the HUD score chip.
@@ -189,6 +196,66 @@ public class ImageTargetHandler : MonoBehaviour
 
         BuildScannerHUD();
         RefreshHudStats();
+    }
+
+    IEnumerator InitializeImageTracking()
+    {
+        if (trackedImageManager.referenceLibrary == null && inspectionImageLibrary != null)
+            trackedImageManager.referenceLibrary = inspectionImageLibrary;
+
+        if (trackedImageManager.referenceLibrary == null || trackedImageManager.referenceLibrary.count == 0)
+        {
+            scannerState = "Image library is missing or empty";
+            Debug.LogError(scannerState);
+            yield break;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera))
+        {
+            scannerState = "Waiting for camera permission";
+            bool answered = false;
+            var callbacks = new UnityEngine.Android.PermissionCallbacks();
+            callbacks.PermissionGranted += _ => answered = true;
+            callbacks.PermissionDenied += _ => answered = true;
+            UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Camera, callbacks);
+            yield return new WaitUntil(() => answered);
+            if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera))
+            {
+                scannerState = "Camera permission denied. Enable Camera in Android app settings.";
+                Debug.LogError(scannerState);
+                yield break;
+            }
+        }
+#endif
+        if (ARSession.state == ARSessionState.None || ARSession.state == ARSessionState.CheckingAvailability)
+        {
+            scannerState = "Checking AR availability";
+            yield return ARSession.CheckAvailability();
+        }
+        if (ARSession.state == ARSessionState.NeedsInstall)
+        {
+            scannerState = "Installing Google Play Services for AR";
+            yield return ARSession.Install();
+        }
+        if (ARSession.state == ARSessionState.Unsupported || ARSession.state == ARSessionState.NeedsInstall)
+        {
+            scannerState = "AR is unavailable on this device";
+            Debug.LogError(scannerState);
+            yield break;
+        }
+
+        var session = FindAnyObjectByType<ARSession>();
+        if (session == null)
+        {
+            scannerState = "AR Session is missing from this scene";
+            Debug.LogError(scannerState);
+            yield break;
+        }
+        session.enabled = true;
+        trackedImageManager.requestedMaxNumberOfMovingImages = 1;
+        trackedImageManager.enabled = true;
+        scannerState = "Scanner ready. Point at an inspection reference image.";
     }
 
     void Update()
@@ -305,7 +372,11 @@ public class ImageTargetHandler : MonoBehaviour
             return;
         }
 
-        s.go.SetActive(tracking);                                  // hide while the image is not actively tracked
+        if (tracking) s.lastTrackedAt = Time.unscaledTime;
+        // ARCore briefly reports Limited during camera movement. Keep the last known pose visible.
+        bool visible = tracking || (img.trackingState == TrackingState.Limited &&
+            Time.unscaledTime - s.lastTrackedAt < 0.8f);
+        s.go.SetActive(visible);                                  // hide while the image is not actively tracked
         if (tracking && !s.wasActive) OnTargetAcquired(key, true);
         s.wasActive = tracking;
     }
@@ -323,10 +394,12 @@ public class ImageTargetHandler : MonoBehaviour
         if (!showDiagnostics) { diagText.text = ""; return; }
 
         System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        sb.Append(scannerState).Append("\n");
         sb.Append("AR session: ").Append(ARSession.state);
         sb.Append("\nManager: ").Append(trackedImageManager == null ? "MISSING" : (trackedImageManager.enabled ? "on" : "DISABLED"));
         if (trackedImageManager != null)
         {
+            sb.Append("  Tracker: ").Append(trackedImageManager.subsystem == null ? "unavailable" : (trackedImageManager.subsystem.running ? "running" : "stopped"));
             int lib = trackedImageManager.referenceLibrary != null ? trackedImageManager.referenceLibrary.count : -1;
             sb.Append("  Library: ").Append(lib < 0 ? "NONE" : lib.ToString());
         }
@@ -377,8 +450,11 @@ public class ImageTargetHandler : MonoBehaviour
 
     void AddStrataSample(GameObject panel)
     {
-        var bounds = panel.GetComponentInChildren<Canvas>().GetComponent<RectTransform>();
+        var canvas = panel.GetComponentInChildren<Canvas>(true);
+        if (canvas == null) return;
+        var bounds = canvas.GetComponent<RectTransform>();
         var source = Resources.Load<GameObject>("Geology/FracturedCoalRib");
+        if (source == null) return;
         if (coalSampleMaterial == null)
             coalSampleMaterial = CmvrCaveKit.Pbr(null, "AR coal specimen", CmvrCaveKit.LoadGeology("BandedCoal"), Color.white, 1f, 0.5f, 1f, false);
         float scale = bounds.rect.width * 0.17f;
@@ -396,7 +472,7 @@ public class ImageTargetHandler : MonoBehaviour
     void SpawnFor(ARTrackedImage img, string key)
     {
         ItemData data = itemDatabase[key];
-        Spawned s = new Spawned { anchor = img.transform, isHolo = data.is3DHologram, born = Time.time };
+        Spawned s = new Spawned { anchor = img.transform, isHolo = data.is3DHologram, born = Time.time, lastTrackedAt = Time.unscaledTime };
 
         if (data.is3DHologram)
         {
@@ -770,7 +846,7 @@ public class ImageTargetHandler : MonoBehaviour
         Transform anchor = old.anchor;
         Destroy(old.go);
 
-        Spawned s = new Spawned { anchor = anchor, isHolo = false, born = Time.time };   // isHolo=false: the panel no longer spins
+        Spawned s = new Spawned { anchor = anchor, isHolo = false, born = Time.time, lastTrackedAt = Time.unscaledTime };   // isHolo=false: the panel no longer spins
         s.go = infoPanelPrefab != null ? Instantiate(infoPanelPrefab) : BuildFallbackPanel();
         s.go.transform.position = pos;
         s.go.transform.SetParent(anchor, true);
